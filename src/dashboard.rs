@@ -1,0 +1,302 @@
+use crate::board::BoardData;
+use crate::cpu::{CpuData, CpuSpecs};
+use crate::disk::DiskData;
+use crate::gpu::GpuData;
+use crate::ram::RamData;
+use crate::stats::{Stats, read_stats_history};
+use eframe::egui;
+use std::collections::VecDeque;
+use sysinfo::System;
+
+const GREEN: egui::Color32 = egui::Color32::from_rgb(80, 200, 120);
+const YELLOW: egui::Color32 = egui::Color32::from_rgb(240, 190, 60);
+const RED: egui::Color32 = egui::Color32::from_rgb(230, 80, 80);
+const BLUE: egui::Color32 = egui::Color32::from_rgb(90, 160, 240);
+
+pub struct DashboardInput<'a> {
+    pub cpu: &'a CpuData,
+    pub specs: &'a CpuSpecs,
+    pub gpus: &'a [GpuData],
+    pub ram: &'a RamData,
+    pub disks: &'a [DiskData],
+    pub power_watts: Option<f32>,
+    pub stats: &'a Stats,
+    pub board: &'a BoardData,
+    pub os: &'a str,
+}
+
+// "Linux Mint 22.3 · kernel 6.8.0-xx". Read once at start.
+pub fn read_dashboard_os() -> String {
+    let os = System::long_os_version().unwrap_or_else(|| "Linux".into());
+    let kernel = System::kernel_version().unwrap_or_else(|| "N/A".into());
+    format!("{os} · kernel {kernel}")
+}
+
+// Bar filled to value/max. Green / yellow / red by limits = (warn, red), same unit as value.
+// limits.0 == f32::MAX means "no limits": blue bar. value None = empty bar with "N/A".
+fn draw_gauge(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: Option<f32>,
+    max: f32,
+    text: &str,
+    limits: (f32, f32),
+) {
+    // bar fills the free width: total minus label (100) and value text (about 170)
+    let bar_width = (ui.available_width() - 270.0).clamp(60.0, 420.0);
+    ui.horizontal(|ui| {
+        ui.add_sized([100.0, 18.0], egui::Label::new(label));
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(bar_width, 16.0), egui::Sense::hover());
+        ui.painter()
+            .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+        if let Some(v) = value {
+            let frac = (v / max).clamp(0.0, 1.0);
+            let color = if limits.0 == f32::MAX {
+                BLUE
+            } else if v >= limits.1 {
+                RED
+            } else if v >= limits.0 {
+                YELLOW
+            } else {
+                GREEN
+            };
+            let fill =
+                egui::Rect::from_min_size(rect.min, egui::vec2(rect.width() * frac, rect.height()));
+            ui.painter().rect_filled(fill, 4.0, color);
+        }
+        ui.label(if value.is_some() { text } else { "N/A" });
+    });
+}
+
+// Line graph of the last 60 values (one per second), newest on the right, scale 0..max.
+const GRAPH_SECS: f32 = 60.0;
+// Line graph of the last 60 seconds, newest on the right, scale 0..max.
+fn draw_graph(
+    ui: &mut egui::Ui,
+    title: &str,
+    history: Option<&VecDeque<(f32, f32)>>,
+    max: f32,
+    width: f32,
+) {
+    ui.label(title);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 70.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, 4.0, ui.visuals().extreme_bg_color);
+    let Some(h) = history else { return };
+    let Some(&(now_t, last)) = h.back() else {
+        return;
+    };
+    let points: Vec<egui::Pos2> = h
+        .iter()
+        .filter(|(t, _)| now_t - *t <= GRAPH_SECS)
+        .map(|(t, v)| {
+            let x = rect.right() - (now_t - t) / GRAPH_SECS * rect.width();
+            let y = rect.bottom() - (v / max).clamp(0.0, 1.0) * rect.height();
+            egui::pos2(x, y)
+        })
+        .collect();
+    ui.painter()
+        .add(egui::Shape::line(points, egui::Stroke::new(1.5_f32, BLUE)));
+    ui.painter().text(
+        rect.right_top() + egui::vec2(-4.0, 3.0),
+        egui::Align2::RIGHT_TOP,
+        format!("{last:.0}"),
+        egui::FontId::proportional(12.0),
+        ui.visuals().text_color(),
+    );
+}
+
+fn draw_dashboard_left(ui: &mut egui::Ui, d: &DashboardInput) {
+    ui.strong("CPU");
+    let usage = d.cpu.usage_total;
+    draw_gauge(
+        ui,
+        "CPU usage",
+        Some(usage),
+        100.0,
+        &format!("{usage:.0}%"),
+        (70.0, 90.0),
+    );
+    draw_gauge(
+        ui,
+        "CPU temp",
+        d.cpu.temp_total,
+        100.0,
+        &format!("{:.0} °C", d.cpu.temp_total.unwrap_or(0.0)),
+        (70.0, 85.0),
+    );
+    let max_mhz = d.specs.max_mhz.unwrap_or(5000) as f32;
+    draw_gauge(
+        ui,
+        "CPU clock",
+        d.cpu.clock_total.map(|c| c as f32),
+        max_mhz,
+        &format!("{} MHz", d.cpu.clock_total.unwrap_or(0)),
+        (f32::MAX, f32::MAX),
+    );
+    ui.label(format!(
+        "CPU power: {}",
+        d.power_watts.map_or("N/A".into(), |w| format!("{w:.1} W"))
+    ));
+    ui.add_space(8.0);
+    ui.strong("Memory");
+    draw_gauge(
+        ui,
+        "RAM",
+        Some(d.ram.usage),
+        100.0,
+        &format!(
+            "{:.0}%  ({} / {} MB)",
+            d.ram.usage, d.ram.used_mb, d.ram.total_mb
+        ),
+        (70.0, 90.0),
+    );
+    ui.add_space(8.0);
+    ui.strong("Disks (temp)");
+    if d.disks.is_empty() {
+        ui.label("No disk found");
+    }
+    for disk in d.disks {
+        draw_gauge(
+            ui,
+            &disk.device,
+            disk.temp,
+            100.0,
+            &format!("{:.0} °C", disk.temp.unwrap_or(0.0)),
+            (70.0, 85.0),
+        );
+    }
+}
+
+fn draw_dashboard_gpu(ui: &mut egui::Ui, d: &DashboardInput) {
+    ui.strong("GPU");
+    if d.gpus.is_empty() {
+        ui.label("No GPU found");
+    }
+    for g in d.gpus {
+        ui.label(&g.name);
+        draw_gauge(
+            ui,
+            "GPU usage",
+            g.usage,
+            100.0,
+            &format!("{:.0}%", g.usage.unwrap_or(0.0)),
+            (70.0, 90.0),
+        );
+        draw_gauge(
+            ui,
+            "GPU temp",
+            g.temp,
+            100.0,
+            &format!("{:.0} °C", g.temp.unwrap_or(0.0)),
+            (70.0, 85.0),
+        );
+        let vram_percent = match (g.vram_used_mb, g.vram_total_mb) {
+            (Some(u), Some(t)) if t > 0 => Some(u as f32 / t as f32 * 100.0),
+            _ => None,
+        };
+        draw_gauge(
+            ui,
+            "VRAM",
+            vram_percent,
+            100.0,
+            &format!(
+                "{} / {} MB",
+                g.vram_used_mb.unwrap_or(0),
+                g.vram_total_mb.unwrap_or(0)
+            ),
+            (70.0, 90.0),
+        );
+        ui.label(format!(
+            "Power: {}   Core: {}   Memory: {}",
+            g.power.map_or("N/A".into(), |p| format!("{p:.1} W")),
+            g.clock_core.map_or("N/A".into(), |c| format!("{c:.0} MHz")),
+            g.clock_mem.map_or("N/A".into(), |c| format!("{c:.0} MHz")),
+        ));
+        ui.add_space(8.0);
+    }
+}
+
+pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
+    ui.heading("Dashboard");
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.strong(d.os);
+        ui.set_min_width(ui.available_width());
+        ui.label(format!(
+            "CPU: {} ({} cores / {} threads)",
+            d.cpu.name,
+            d.specs.cores.map_or("N/A".into(), |c| c.to_string()),
+            d.specs.threads
+        ));
+        if d.gpus.is_empty() {
+            ui.label("GPU: N/A");
+        }
+        for g in d.gpus {
+            ui.label(format!(
+                "GPU: {} ({} MB VRAM)",
+                g.name,
+                g.vram_total_mb.map_or("N/A".into(), |v| v.to_string())
+            ));
+        }
+        ui.label(format!("RAM: {} MB", d.ram.total_mb));
+        ui.label(format!("Board: {} {}", d.board.vendor, d.board.name));
+        let disks: Vec<String> = d
+            .disks
+            .iter()
+            .map(|x| format!("{} ({:.0} GB)", x.name, x.size_gb))
+            .collect();
+        ui.label(format!(
+            "Disks: {}",
+            if disks.is_empty() {
+                "N/A".into()
+            } else {
+                disks.join(", ")
+            }
+        ));
+    });
+    ui.add_space(8.0);
+    // two columns when the window is wide, one stacked column when it is narrow
+    if ui.available_width() >= 640.0 {
+        ui.columns(2, |cols| {
+            draw_dashboard_left(&mut cols[0], d);
+            draw_dashboard_gpu(&mut cols[1], d);
+        });
+    } else {
+        draw_dashboard_left(ui, d);
+        ui.add_space(8.0);
+        draw_dashboard_gpu(ui, d);
+    }
+    ui.add_space(8.0);
+    ui.strong("Last 60 seconds");
+    // as many graph columns as fit (each at least 170 wide), all sharing the free width
+    let gap = 8.0;
+    let columns = (((ui.available_width() + gap) / (170.0 + gap)).floor() as usize).clamp(1, 5);
+    let graph_width = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
+    egui::Grid::new("dashboard_graphs")
+        .spacing([gap, gap])
+        .show(ui, |ui| {
+            for (i, (title, key)) in [
+                ("CPU usage (%)", "CPU usage (%)"),
+                ("CPU temp (°C)", "CPU temp (°C)"),
+                ("GPU usage (%)", "GPU 0 usage (%)"),
+                ("GPU temp (°C)", "GPU 0 temp (°C)"),
+                ("RAM usage (%)", "RAM usage (%)"),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                ui.vertical(|ui| {
+                    draw_graph(
+                        ui,
+                        title,
+                        read_stats_history(d.stats, key),
+                        100.0,
+                        graph_width,
+                    )
+                });
+                if (i + 1) % columns == 0 {
+                    ui.end_row();
+                }
+            }
+        });
+}
