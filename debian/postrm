@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+# Hawmon writes a copy of the MangoHud Vulkan layer into the home folder of the user
+# who runs it. Remove those copies when the package is removed or purged.
+case "$1" in
+    remove|purge)
+        for dir in /home/*/.local/share/vulkan/implicit_layer.d /root/.local/share/vulkan/implicit_layer.d; do
+            rm -f "$dir"/hawmon_MangoHud*.json
+        done
+        ;;
+esac
+
+exit 0

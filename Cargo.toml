@@ -3,9 +3,25 @@ name = "hawmon"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+description = "Simple hardware monitor for Linux with an in-game overlay (MangoHud)"
 
 [dependencies]
 eframe = "0.29"
 sysinfo = "0.32"
 serde_json = "1"
 chrono = "0.4"
+
+[package.metadata.deb]
+maintainer = "yourgithubusername <yourgithubusername@users.noreply.github.com>"
+copyright = "2026, yourgithubusername"
+license-file = ["LICENSE", "0"]
+section = "utils"
+priority = "optional"
+depends = "$auto, pciutils, smartmontools, dmidecode, x11-xserver-utils, pkexec | policykit-1, libgl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, libwayland-client0"
+recommends = "mangohud, i2c-tools, libnotify-bin"
+maintainer-scripts = "debian/"
+assets = [
+    ["target/release/hawmon", "usr/bin/", "755"],
+    ["debian/hawmon.desktop", "usr/share/applications/", "644"],
+    ["README.md", "usr/share/doc/hawmon/README.md", "644"],
+]
