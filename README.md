@@ -54,7 +54,29 @@ cargo build --release
 
 The program is `target/release/hawmon`.
 
-A `.deb` package will be published on the Releases page.
+
+## Install
+
+Download `hawmon_<version>_amd64.deb` and its `.sha256` file from the [Releases page](../../releases), then:
+
+```
+sha256sum -c hawmon_<version>_amd64.deb.sha256
+sudo apt install ./hawmon_<version>_amd64.deb
+```
+
+Start it from the application menu (System) or with `hawmon`.
+
+## Update
+
+Hawmon does not check for updates and never uses the internet itself. To update, download the newer `.deb` from the Releases page and install it the same way. The new version replaces the old one, and your settings in `~/.config/hawmon/` are kept. Close and reopen hawmon afterwards.
+
+## Remove
+
+```
+sudo apt remove hawmon
+```
+
+Your settings in `~/.config/hawmon/` stay. Delete that folder if you want them gone.
 
 ## License
 
