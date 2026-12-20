@@ -11,6 +11,7 @@ mod overlay;
 mod power;
 mod ram;
 mod stats;
+mod theme;
 mod ui;
 
 use dashboard::{DashboardInput, draw_dashboard};
@@ -259,7 +260,6 @@ impl eframe::App for HawmonApp {
             self.net_prev = net_now;
             self.battery = battery::read_battery_data();
             stats::record_stats_cpu(&mut self.stats, &self.cpu);
-            stats::record_stats_cpu(&mut self.stats, &self.cpu);
             stats::record_stats_ram(&mut self.stats, &self.ram);
             stats::record_stats_disk(&mut self.stats, &self.disk);
             let values = alerts::read_alert_values(&self.cpu, &self.gpu, &self.disk, &self.ram);
@@ -267,15 +267,34 @@ impl eframe::App for HawmonApp {
                 alerts::check_alerts(&mut self.alert_state, &self.alert_rules, &values);
             self.last_tick = Instant::now();
         }
-        egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Dashboard, "Dashboard");
-                ui.selectable_value(&mut self.tab, Tab::Details, "Details");
-                ui.selectable_value(&mut self.tab, Tab::Overlay, "Overlay");
-                ui.selectable_value(&mut self.tab, Tab::Alerts, "Alerts");
-                ui.selectable_value(&mut self.tab, Tab::Export, "Export");
+        egui::SidePanel::left("sidebar")
+            .exact_width(140.0)
+            .resizable(false)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme::PANEL)
+                    .inner_margin(12.0),
+            )
+            .show(ctx, |ui| {
+                ui.heading("Hawmon");
+                ui.label("Hardware Monitor");
+                ui.add_space(16.0);
+                for (tab, label) in [
+                    (Tab::Dashboard, "Home"),
+                    (Tab::Details, "Details"),
+                    (Tab::Overlay, "Overlay"),
+                    (Tab::Alerts, "Alerts"),
+                    (Tab::Export, "Export"),
+                ] {
+                    let button = egui::SelectableLabel::new(self.tab == tab, label);
+                    if ui
+                        .add_sized([ui.available_width(), 34.0], button)
+                        .clicked()
+                    {
+                        self.tab = tab;
+                    }
+                }
             });
-        });
         if !self.alert_msgs.is_empty() {
             egui::TopBottomPanel::top("alert_banner").show(ctx, |ui| {
                 for m in &self.alert_msgs {
@@ -412,6 +431,9 @@ fn main() -> eframe::Result<()> {
                 .with_min_inner_size([420.0, 360.0]),
             ..Default::default()
         },
-        Box::new(|_cc| Ok(Box::new(HawmonApp::new()))),
+        Box::new(|cc| {
+            theme::apply_theme(&cc.egui_ctx);
+            Ok(Box::new(HawmonApp::new()))
+        }),
     )
 }

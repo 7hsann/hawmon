@@ -1,0 +1,24 @@
+use eframe::egui::{self, Color32, Rounding, Stroke};
+
+pub const BG: Color32 = Color32::from_rgb(8, 12, 26); // deepest: bar tracks, inputs
+pub const PANEL: Color32 = Color32::from_rgb(12, 18, 36); // window background
+pub const CARD: Color32 = Color32::from_rgb(18, 26, 48); // popups, windows
+pub const BORDER: Color32 = Color32::from_rgb(40, 52, 84);
+pub const ACCENT: Color32 = Color32::from_rgb(30, 144, 255); // selection, active widgets
+
+pub fn apply_theme(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    v.panel_fill = PANEL;
+    v.window_fill = CARD;
+    v.extreme_bg_color = BG; // dashboard bars and graphs use this as track
+    v.faint_bg_color = CARD;
+    v.selection.bg_fill = ACCENT;
+    v.window_rounding = Rounding::same(12.0);
+    v.window_stroke = Stroke::new(1.0_f32, BORDER);
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER);
+    v.widgets.noninteractive.rounding = Rounding::same(8.0);
+    v.widgets.inactive.rounding = Rounding::same(8.0);
+    v.widgets.hovered.rounding = Rounding::same(8.0);
+    v.widgets.active.rounding = Rounding::same(8.0);
+    ctx.set_visuals(v);
+}
