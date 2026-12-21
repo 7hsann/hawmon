@@ -384,14 +384,28 @@ fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
             return;
         }
         let mut idx = d.disk_selected.get().min(d.disks.len() - 1);
-        egui::ComboBox::from_id_salt("disk_select")
-            .width(ui.available_width())
-            .selected_text(d.disks[idx].name.as_str())
-            .show_ui(ui, |ui| {
-                for (i, disk) in d.disks.iter().enumerate() {
-                    ui.selectable_value(&mut idx, i, disk.name.as_str());
-                }
-            });
+        // dropdown without background and border; width 0 = the arrow sits right after the name
+        ui.scope(|ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            for w in [
+                &mut widgets.inactive,
+                &mut widgets.hovered,
+                &mut widgets.active,
+                &mut widgets.open,
+            ] {
+                w.weak_bg_fill = egui::Color32::TRANSPARENT;
+                w.bg_fill = egui::Color32::TRANSPARENT;
+                w.bg_stroke = egui::Stroke::NONE;
+            }
+            egui::ComboBox::from_id_salt("disk_select")
+                .width(0.0)
+                .selected_text(egui::RichText::new(d.disks[idx].name.as_str()).strong())
+                .show_ui(ui, |ui| {
+                    for (i, disk) in d.disks.iter().enumerate() {
+                        ui.selectable_value(&mut idx, i, disk.name.as_str());
+                    }
+                });
+        });
         d.disk_selected.set(idx);
         let disk = &d.disks[idx];
         // all mounted partitions of this disk (sda1, sda2 ... start with "sda")

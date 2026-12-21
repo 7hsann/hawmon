@@ -73,7 +73,6 @@ struct HawmonApp {
     disk_health: HashMap<String, String>,
     disk_usage: Vec<(String, u64, u64)>,
     disk_selected: std::cell::Cell<usize>,
-    focus_disk_details: std::cell::Cell<bool>,
     ram_modules: String, // "" = not read yet
     power_tx: mpsc::Sender<f32>,
     power_rx: mpsc::Receiver<f32>,
@@ -157,7 +156,6 @@ impl HawmonApp {
             board,
             board_roles: board::read_board_roles(),
             tab: Tab::Dashboard,
-            focus_disk_details: std::cell::Cell::new(false),
             os: dashboard::read_dashboard_os(),
             alert_rules: alerts::read_alert_rules(),
             alert_state: alerts::AlertState::default(),
@@ -348,9 +346,6 @@ impl eframe::App for HawmonApp {
                         &mut self.record,
                         &mut self.export_choice,
                     );
-                    if self.focus_disk_details.get() {
-                        self.tab = Tab::Details;
-                    }
                     if std::mem::take(&mut self.record.open_export) {
                         self.tab = Tab::Export;
                     }
@@ -380,9 +375,6 @@ impl eframe::App for HawmonApp {
                         });
                     }
                     ui.add_space(16.0);
-                    if self.focus_disk_details.replace(false) {
-                        ui.scroll_to_cursor(Some(egui::Align::Min));
-                    }
                     if let Some(dev) = draw_disk(ui, &self.disk, &self.disk_health) {
                         if self.disk_health.get(&dev).map(String::as_str) != Some("Checking...") {
                             self.disk_health.insert(dev.clone(), "Checking...".into());
