@@ -33,8 +33,7 @@ pub fn apply_theme(ctx: &egui::Context) {
 
 pub fn draw_card(ui: &mut egui::Ui, accent: Color32, add_contents: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::none()
-        .fill(CARD.lerp_to_gamma(accent, 0.12))
-        .stroke(Stroke::new(1.0_f32, accent))
+        .fill(CARD.lerp_to_gamma(accent, 0.06))
         .rounding(12.0)
         .inner_margin(12.0)
         .show(ui, |ui| {

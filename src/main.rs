@@ -292,11 +292,27 @@ impl eframe::App for HawmonApp {
                     (Tab::Alerts, "Alerts"),
                     (Tab::Export, "Export"),
                 ] {
-                    let button = egui::SelectableLabel::new(self.tab == tab, label);
-                    if ui
-                        .add_sized([ui.available_width(), 34.0], button)
-                        .clicked()
-                    {
+                    let active = self.tab == tab;
+                    let text = if active {
+                        egui::RichText::new(label).strong()
+                    } else {
+                        egui::RichText::new(label)
+                    };
+                    let response = ui.add_sized(
+                        [ui.available_width(), 34.0],
+                        egui::Button::new(text).frame(false),
+                    );
+                    if active {
+                        let y = response.rect.bottom() - 1.0;
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(response.rect.left() + 8.0, y),
+                                egui::pos2(response.rect.right() - 8.0, y),
+                            ],
+                            egui::Stroke::new(2.0_f32, theme::ACCENT),
+                        );
+                    }
+                    if response.clicked() {
                         self.tab = tab;
                     }
                 }

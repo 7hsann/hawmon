@@ -153,60 +153,66 @@ fn draw_sparkline(
         .add(egui::Shape::line(points, egui::Stroke::new(1.5_f32, color)));
 }
 
-fn draw_card_cpu(ui: &mut egui::Ui, d: &DashboardInput) {
-    theme::draw_card(ui, theme::CARD_CPU, |ui| {
-        ui.colored_label(theme::CARD_CPU, "CPU");
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(format!("{:.0}%", d.cpu.usage_total)).size(40.0).strong());
-                ui.label(
-                    d.cpu
-                        .clock_total
-                        .map_or("N/A".into(), |c| format!("{:.1} GHz", c as f32 / 1000.0)),
-                );
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.label(format!(
-                    "Temp    {}",
-                    d.cpu.temp_total.map_or("N/A".into(), |t| format!("{t:.0} °C"))
-                ));
-                ui.label(format!(
-                    "Power   {}",
-                    d.power_watts.map_or("N/A".into(), |w| format!("{w:.0} W"))
-                ));
-                ui.label(format!(
-                    "Cores   {} / {}",
-                    d.specs.cores.map_or("N/A".into(), |c| c.to_string()),
-                    d.specs.threads
-                ));
-            });
-        });
-        draw_sparkline(
-            ui,
-            read_stats_history(d.stats, "CPU usage (%)"),
-            100.0,
-            theme::CARD_CPU,
-            48.0,
-        );
+// one metric of a card: name, current value as text, history for the graph, graph max
+struct Metric<'a> {
+    label: &'a str,
+    text: String,
+    history: Option<&'a VecDeque<(f32, f32)>>,
+    max: f32,
+}
+
+// first metric = big graph, the others = smaller graphs side by side below it
+fn draw_metric_graphs(ui: &mut egui::Ui, color: egui::Color32, metrics: &[Metric]) {
+    let Some((main, rest)) = metrics.split_first() else {
+        return;
+    };
+    ui.label(egui::RichText::new(main.text.as_str()).size(32.0).strong());
+    ui.label(egui::RichText::new(main.label).weak());
+    draw_sparkline(ui, main.history, main.max, color, 70.0);
+    if rest.is_empty() {
+        return;
+    }
+    ui.add_space(6.0);
+    ui.columns(rest.len(), |cols| {
+        for (col, m) in cols.iter_mut().zip(rest) {
+            col.label(egui::RichText::new(m.text.as_str()).size(16.0).strong());
+            col.label(egui::RichText::new(m.label).small().weak());
+            draw_sparkline(col, m.history, m.max, color.gamma_multiply(0.7), 32.0);
+        }
     });
 }
 
-fn draw_card_memory(ui: &mut egui::Ui, d: &DashboardInput) {
-    theme::draw_card(ui, theme::CARD_MEMORY, |ui| {
-        ui.colored_label(theme::CARD_MEMORY, "Memory");
-        ui.label(egui::RichText::new(format!("{:.0}%", d.ram.usage)).size(40.0).strong());
-        ui.label(format!(
-            "{:.1} / {:.1} GB",
-            d.ram.used_mb as f32 / 1024.0,
-            d.ram.total_mb as f32 / 1024.0
-        ));
-        draw_sparkline(
+fn fmt_value(v: Option<f32>, unit: &str) -> String {
+    v.map_or("N/A".to_string(), |v| format!("{v:.0} {unit}"))
+}
+
+fn draw_card_cpu(ui: &mut egui::Ui, d: &DashboardInput) {
+    let clock = read_stats_history(d.stats, "CPU clock (MHz)");
+    theme::draw_card(ui, theme::CARD_CPU, |ui| {
+        ui.colored_label(theme::CARD_CPU, "CPU");
+        draw_metric_graphs(
             ui,
-            read_stats_history(d.stats, "RAM usage (%)"),
-            100.0,
-            theme::CARD_MEMORY,
-            48.0,
+            theme::CARD_CPU,
+            &[
+                Metric {
+                    label: "usage",
+                    text: format!("{:.0}%", d.cpu.usage_total),
+                    history: read_stats_history(d.stats, "CPU usage (%)"),
+                    max: 100.0,
+                },
+                Metric {
+                    label: "temp",
+                    text: fmt_value(d.cpu.temp_total, "°C"),
+                    history: read_stats_history(d.stats, "CPU temp (°C)"),
+                    max: 100.0,
+                },
+                Metric {
+                    label: "clock",
+                    text: fmt_value(d.cpu.clock_total.map(|c| c as f32), "MHz"),
+                    history: clock,
+                    max: read_history_max(clock, 3000.0),
+                },
+            ],
         );
     });
 }
@@ -222,36 +228,87 @@ fn draw_card_gpu(ui: &mut egui::Ui, d: &DashboardInput, i: usize) {
         (Some(u), Some(t)) => format!("{:.1} / {:.0} GB", u as f32 / 1024.0, t as f32 / 1024.0),
         _ => "N/A".to_string(),
     };
+    let vram_max = g.vram_total_mb.map_or(1.0, |t| t as f32).max(1.0);
     theme::draw_card(ui, theme::CARD_GPU, |ui| {
         ui.colored_label(theme::CARD_GPU, title);
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(
-                    egui::RichText::new(g.usage.map_or("N/A".into(), |u| format!("{u:.0}%")))
-                        .size(40.0)
-                        .strong(),
-                );
-                ui.label(g.clock_core.map_or("N/A".into(), |c| format!("{c:.0} MHz")));
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.label(format!(
-                    "Temp    {}",
-                    g.temp.map_or("N/A".into(), |t| format!("{t:.0} °C"))
-                ));
-                ui.label(format!(
-                    "Power   {}",
-                    g.power.map_or("N/A".into(), |p| format!("{p:.0} W"))
-                ));
-                ui.label(format!("VRAM    {vram}"));
-            });
-        });
-        draw_sparkline(
+        draw_metric_graphs(
             ui,
-            read_stats_history(d.stats, &format!("GPU {i} usage (%)")),
-            100.0,
             theme::CARD_GPU,
-            48.0,
+            &[
+                Metric {
+                    label: "usage",
+                    text: fmt_value(g.usage, "%"),
+                    history: read_stats_history(d.stats, &format!("GPU {i} usage (%)")),
+                    max: 100.0,
+                },
+                Metric {
+                    label: "temp",
+                    text: fmt_value(g.temp, "°C"),
+                    history: read_stats_history(d.stats, &format!("GPU {i} temp (°C)")),
+                    max: 100.0,
+                },
+                Metric {
+                    label: "VRAM",
+                    text: vram,
+                    history: read_stats_history(d.stats, &format!("GPU {i} VRAM used (MB)")),
+                    max: vram_max,
+                },
+            ],
+        );
+        ui.add_space(6.0);
+        ui.label(format!(
+            "Power {}   Core {}   Memory {}",
+            fmt_value(g.power, "W"),
+            fmt_value(g.clock_core, "MHz"),
+            fmt_value(g.clock_mem, "MHz")
+        ));
+    });
+}
+
+fn draw_card_memory(ui: &mut egui::Ui, d: &DashboardInput) {
+    let sizes = format!(
+        "{:.1} / {:.1} GB",
+        d.ram.used_mb as f32 / 1024.0,
+        d.ram.total_mb as f32 / 1024.0
+    );
+    theme::draw_card(ui, theme::CARD_MEMORY, |ui| {
+        ui.colored_label(theme::CARD_MEMORY, "Memory");
+        draw_metric_graphs(
+            ui,
+            theme::CARD_MEMORY,
+            &[Metric {
+                label: &sizes,
+                text: format!("{:.0}%", d.ram.usage),
+                history: read_stats_history(d.stats, "RAM usage (%)"),
+                max: 100.0,
+            }],
+        );
+    });
+}
+
+fn draw_card_network(ui: &mut egui::Ui, d: &DashboardInput) {
+    let down = read_stats_history(d.stats, "Network|down (B/s)");
+    let up = read_stats_history(d.stats, "Network|up (B/s)");
+    let last = |h: Option<&VecDeque<(f32, f32)>>| h.and_then(|h| h.back()).map(|p| p.1);
+    theme::draw_card(ui, theme::CARD_NET, |ui| {
+        ui.colored_label(theme::CARD_NET, "Network");
+        draw_metric_graphs(
+            ui,
+            theme::CARD_NET,
+            &[
+                Metric {
+                    label: "download",
+                    text: format!("↓ {}", fmt_rate(last(down))),
+                    history: down,
+                    max: read_history_max(down, 1024.0),
+                },
+                Metric {
+                    label: "upload",
+                    text: format!("↑ {}", fmt_rate(last(up))),
+                    history: up,
+                    max: read_history_max(up, 1024.0),
+                },
+            ],
         );
     });
 }
@@ -323,29 +380,6 @@ fn read_history_max(history: Option<&VecDeque<(f32, f32)>>, floor: f32) -> f32 {
         .filter(|(t, _)| now_t - *t <= GRAPH_SECS)
         .map(|(_, v)| *v)
         .fold(floor, f32::max)
-}
-
-fn draw_card_network(ui: &mut egui::Ui, d: &DashboardInput) {
-    let down_history = read_stats_history(d.stats, "Network|down (B/s)");
-    let down = down_history.and_then(|h| h.back()).map(|p| p.1);
-    let up = read_stats_history(d.stats, "Network|up (B/s)")
-        .and_then(|h| h.back())
-        .map(|p| p.1);
-    theme::draw_card(ui, theme::CARD_NET, |ui| {
-        ui.colored_label(theme::CARD_NET, "Network");
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("↓ {}", fmt_rate(down))).size(20.0).strong());
-            ui.add_space(12.0);
-            ui.label(egui::RichText::new(format!("↑ {}", fmt_rate(up))).size(20.0).strong());
-        });
-        draw_sparkline(
-            ui,
-            down_history,
-            read_history_max(down_history, 1024.0),
-            theme::CARD_NET,
-            48.0,
-        );
-    });
 }
 
 const RECORD_MIN_SECS: f32 = 5.0; // Export button waits this long
