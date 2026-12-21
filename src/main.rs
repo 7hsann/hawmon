@@ -317,6 +317,11 @@ impl eframe::App for HawmonApp {
                             ram: &self.ram,
                             disks: &self.disk,
                             disk_usage: self.disk_usage,
+                            board_temp: board::resolve_board_role(
+                                &self.board,
+                                &self.board_roles,
+                                "vrm_temp",
+                            ),
                             power_watts: self.power_watts,
                             stats: &self.stats,
                             board: &self.board,

@@ -9,6 +9,7 @@ pub const CARD_CPU: Color32 = Color32::from_rgb(30, 144, 255);
 pub const CARD_MEMORY: Color32 = Color32::from_rgb(160, 80, 240);
 pub const CARD_GPU: Color32 = Color32::from_rgb(50, 200, 80);
 pub const CARD_DISK: Color32 = Color32::from_rgb(240, 150, 30);
+pub const CARD_TEMP: Color32 = Color32::from_rgb(230, 60, 60);
 pub const CARD_HEIGHT: f32 = 150.0; // all cards at least this tall, so cards in a row match
 
 pub fn apply_theme(ctx: &egui::Context) {

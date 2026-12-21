@@ -23,6 +23,7 @@ pub struct DashboardInput<'a> {
     pub ram: &'a RamData,
     pub disks: &'a [DiskData],
     pub disk_usage: Option<(u64, u64)>,
+    pub board_temp: Option<f32>,
     pub power_watts: Option<f32>,
     pub stats: &'a Stats,
     pub board: &'a BoardData,
@@ -305,6 +306,84 @@ fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
     });
 }
 
+fn draw_arc_gauge(
+    ui: &mut egui::Ui,
+    value: Option<f32>,
+    max: f32,
+    color: egui::Color32,
+    text: &str,
+    label: &str,
+    size: f32,
+) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
+    let center = rect.center();
+    let radius = size / 2.0 - 8.0;
+    // open at the bottom: starts at 135 degrees, sweeps 270 degrees clockwise
+    let arc = |to: f32| -> Vec<egui::Pos2> {
+        let start = 135.0_f32.to_radians();
+        let sweep = 270.0_f32.to_radians();
+        (0..=40)
+            .map(|k| {
+                let a = start + sweep * to * k as f32 / 40.0;
+                center + radius * egui::vec2(a.cos(), a.sin())
+            })
+            .collect()
+    };
+    ui.painter()
+        .add(egui::Shape::line(arc(1.0), egui::Stroke::new(10.0_f32, theme::BORDER)));
+    if let Some(v) = value {
+        let fraction = (v / max).clamp(0.0, 1.0);
+        if fraction > 0.0 {
+            ui.painter()
+                .add(egui::Shape::line(arc(fraction), egui::Stroke::new(10.0_f32, color)));
+        }
+    }
+    ui.painter().text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(24.0),
+        ui.visuals().strong_text_color(),
+    );
+    ui.painter().text(
+        center + egui::vec2(0.0, 22.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(14.0),
+        ui.visuals().weak_text_color(),
+    );
+}
+
+fn draw_card_temperature(ui: &mut egui::Ui, d: &DashboardInput) {
+    let cpu = d.cpu.temp_total;
+    let gpu = d.gpus.first().and_then(|g| g.temp);
+    let fmt = |t: Option<f32>| t.map_or("N/A".to_string(), |t| format!("{t:.0} °C"));
+    let color = match cpu {
+        Some(t) if t >= 85.0 => RED,
+        Some(t) if t >= 70.0 => YELLOW,
+        _ => GREEN,
+    };
+    theme::draw_card(ui, theme::CARD_TEMP, |ui| {
+        ui.colored_label(theme::CARD_TEMP, "Temperature");
+        ui.columns(2, |cols| {
+            cols[0].label(format!("CPU     {}", fmt(cpu)));
+            cols[0].label(format!("GPU     {}", fmt(gpu)));
+            cols[0].label(format!("VRM     {}", fmt(d.board_temp)));
+            cols[1].with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
+                draw_arc_gauge(
+                    ui,
+                    cpu,
+                    100.0,
+                    color,
+                    &cpu.map_or("N/A".to_string(), |t| format!("{t:.0}°C")),
+                    "CPU",
+                    110.0,
+                );
+            });
+        });
+    });
+}
+
 fn draw_dashboard_left(ui: &mut egui::Ui, d: &DashboardInput) {
     ui.strong("CPU");
     let usage = d.cpu.usage_total;
@@ -474,6 +553,8 @@ pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
         ui.add_space(8.0);
         draw_card_disk(ui, d);
     }
+    ui.add_space(8.0);
+    draw_card_temperature(ui, d);
     ui.add_space(8.0);
     // two columns when the window is wide, one stacked column when it is narrow
     if ui.available_width() >= 640.0 {
