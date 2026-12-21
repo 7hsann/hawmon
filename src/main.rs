@@ -93,6 +93,7 @@ struct HawmonApp {
     alert_msgs: Vec<String>,
     export_choice: export::ExportChoice,
     export_msg: String,
+    record: export::RecordState,
     stats: stats::Stats,
     overlay: Vec<overlay::OverlayItem>,
     overlay_style: overlay::OverlayStyle,
@@ -159,6 +160,7 @@ impl HawmonApp {
             alert_msgs: Vec::new(),
             export_choice: export::ExportChoice::default(),
             export_msg: String::new(),
+            record: export::RecordState::default(),
             stats: stats::Stats::default(),
             overlay,
             overlay_style,
@@ -328,7 +330,12 @@ impl eframe::App for HawmonApp {
                             board: &self.board,
                             os: &self.os,
                         },
+                        &mut self.record,
+                        &mut self.export_choice,
                     );
+                    if std::mem::take(&mut self.record.open_export) {
+                        self.tab = Tab::Export;
+                    }
                 }
                 Tab::Details => {
                     draw_cpu(ui, &self.cpu, &self.cpu_specs);

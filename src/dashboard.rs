@@ -5,6 +5,7 @@ use crate::gpu::GpuData;
 use crate::ram::RamData;
 use crate::stats::{Stats, read_stats_history};
 use crate::theme;
+use crate::export::{read_export_keys, write_export_csv, ExportChoice, RecordState};
 use crate::ui::fmt_rate;
 
 use eframe::egui;
@@ -347,6 +348,61 @@ fn draw_card_network(ui: &mut egui::Ui, d: &DashboardInput) {
     });
 }
 
+const RECORD_MIN_SECS: f32 = 5.0; // Export button waits this long
+const RECORD_MAX_SECS: f32 = 7200.0; // memory history holds 2 hours
+
+fn draw_card_record(
+    ui: &mut egui::Ui,
+    d: &DashboardInput,
+    record: &mut RecordState,
+    choice: &mut ExportChoice,
+) {
+    theme::draw_card(ui, theme::CARD_RECORD, |ui| {
+        ui.colored_label(theme::CARD_RECORD, "Record");
+        let mut on = record.start.is_some();
+        if ui.checkbox(&mut on, "Recording").changed() {
+            record.start = if on { Some(std::time::Instant::now()) } else { None };
+            record.msg.clear();
+        }
+        let elapsed = record.start.map_or(0.0, |s| s.elapsed().as_secs_f32());
+        let shown = elapsed.min(RECORD_MAX_SECS);
+        let secs = shown as u32;
+        ui.label(
+            egui::RichText::new(format!(
+                "{:02}:{:02}:{:02}",
+                secs / 3600,
+                secs % 3600 / 60,
+                secs % 60
+            ))
+            .size(24.0)
+            .strong(),
+        );
+        if elapsed >= RECORD_MAX_SECS {
+            ui.label("2 h limit reached: oldest data dropped");
+        } else {
+            ui.label("max 2 h");
+        }
+        if ui.link("Choose sensors (Export tab)").clicked() {
+            record.open_export = true;
+        }
+        let ready = record.start.is_some() && elapsed >= RECORD_MIN_SECS;
+        if ui
+            .add_enabled(ready, egui::Button::new("Export"))
+            .on_disabled_hover_text("Record for more than 5 seconds first")
+            .clicked()
+        {
+            let keys = read_export_keys(choice, d.stats);
+            record.msg = match write_export_csv(d.stats, &keys, shown / 60.0, choice.step_secs) {
+                Ok(path) => format!("Saved: {}", path.display()),
+                Err(e) => format!("Export failed: {e}"),
+            };
+        }
+        if !record.msg.is_empty() {
+            ui.small(record.msg.as_str());
+        }
+    });
+}
+
 fn draw_arc_gauge(
     ui: &mut egui::Ui,
     value: Option<f32>,
@@ -536,7 +592,21 @@ fn draw_dashboard_gpu(ui: &mut egui::Ui, d: &DashboardInput) {
     }
 }
 
-pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
+// 2h 14m, or 14m 05s while under one hour
+fn fmt_uptime(secs: u64) -> String {
+    if secs >= 3600 {
+        format!("{}h {:02}m", secs / 3600, secs % 3600 / 60)
+    } else {
+        format!("{}m {:02}s", secs / 60, secs % 60)
+    }
+}
+
+pub fn draw_dashboard(
+    ui: &mut egui::Ui,
+    d: &DashboardInput,
+    record: &mut RecordState,
+    choice: &mut ExportChoice,
+) {
     ui.heading("Dashboard");
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.strong(d.os);
@@ -572,6 +642,10 @@ pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
                 disks.join(", ")
             }
         ));
+        ui.label(format!(
+            "Hawmon uptime: {}",
+            fmt_uptime(d.stats.start.elapsed().as_secs())
+        ));
     });
     ui.add_space(8.0);
     // two cards per row when the window is wide, stacked when narrow
@@ -598,9 +672,14 @@ pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
     draw_card_temperature(ui, d);
     ui.add_space(8.0);
     if ui.available_width() >= 640.0 {
-        ui.columns(2, |cols| draw_card_network(&mut cols[0], d));
+        ui.columns(2, |cols| {
+            draw_card_network(&mut cols[0], d);
+            draw_card_record(&mut cols[1], d, record, choice);
+        });
     } else {
         draw_card_network(ui, d);
+        ui.add_space(8.0);
+        draw_card_record(ui, d, record, choice);
     }
     ui.add_space(8.0);
     // two columns when the window is wide, one stacked column when it is narrow

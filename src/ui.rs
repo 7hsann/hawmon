@@ -426,41 +426,8 @@ pub fn draw_alerts(ui: &mut egui::Ui, rules: &mut [AlertRule]) -> bool {
     changed
 }
 
-// returns true when the Export button was clicked
-pub fn draw_export(
-    ui: &mut egui::Ui,
-    stats: &Stats,
-    choice: &mut ExportChoice,
-    status: &str,
-) -> bool {
-    ui.heading("Export to CSV");
-    let available = read_stats_uptime(stats) / 60.0;
-    ui.label(format!(
-        "History in memory: {available:.1} min (2 hours at most, lost when hawmon closes)."
-    ));
-    ui.horizontal(|ui| {
-        ui.label("Export the last");
-        ui.add(
-            egui::DragValue::new(&mut choice.minutes)
-                .range(0.5..=available.max(0.5))
-                .speed(0.5),
-        );
-        ui.label("minutes");
-        if ui.button("Whole session").clicked() {
-            choice.minutes = available.max(0.5);
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.label("One row every");
-        egui::ComboBox::from_label("seconds")
-            .selected_text(choice.step_secs.to_string())
-            .show_ui(ui, |ui| {
-                for s in [1u32, 5, 10, 30, 60] {
-                    ui.selectable_value(&mut choice.step_secs, s, s.to_string());
-                }
-            });
-    });
-    ui.separator();
+// sensor checkboxes (shared by the Export tab and the Record card)
+pub fn draw_export_sensors(ui: &mut egui::Ui, stats: &Stats, choice: &mut ExportChoice) {
     ui.horizontal(|ui| {
         ui.strong("Sensors");
         if ui.button("Select all").clicked() {
@@ -515,6 +482,44 @@ pub fn draw_export(
             }
         });
     }
+}
+
+// returns true when the Export button was clicked
+pub fn draw_export(
+    ui: &mut egui::Ui,
+    stats: &Stats,
+    choice: &mut ExportChoice,
+    status: &str,
+) -> bool {
+    ui.heading("Export to CSV");
+    let available = read_stats_uptime(stats) / 60.0;
+    ui.label(format!(
+        "History in memory: {available:.1} min (2 hours at most, lost when hawmon closes)."
+    ));
+    ui.horizontal(|ui| {
+        ui.label("Export the last");
+        ui.add(
+            egui::DragValue::new(&mut choice.minutes)
+                .range(0.5..=available.max(0.5))
+                .speed(0.5),
+        );
+        ui.label("minutes");
+        if ui.button("Whole session").clicked() {
+            choice.minutes = available.max(0.5);
+        }
+    });
+    ui.horizontal(|ui| {
+        ui.label("One row every");
+        egui::ComboBox::from_label("seconds")
+            .selected_text(choice.step_secs.to_string())
+            .show_ui(ui, |ui| {
+                for s in [1u32, 5, 10, 30, 60] {
+                    ui.selectable_value(&mut choice.step_secs, s, s.to_string());
+                }
+            });
+    });
+    ui.separator();
+    draw_export_sensors(ui, stats, choice);
     ui.separator();
     let clicked = ui.button("Export").clicked();
     if !status.is_empty() {

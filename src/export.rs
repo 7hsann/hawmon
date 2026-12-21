@@ -21,6 +21,14 @@ impl Default for ExportChoice {
     }
 }
 
+// state of the Record card (Home): start time of the recording and the last export message
+#[derive(Default)]
+pub struct RecordState {
+    pub start: Option<std::time::Instant>,
+    pub msg: String,
+    pub open_export: bool, // set by the Record card link; main.rs then opens the Export tab
+}
+
 // default: main-table sensors on, grouped sensors (threads, board) off
 pub fn is_export_selected(choice: &ExportChoice, key: &str) -> bool {
     choice
