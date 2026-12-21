@@ -12,7 +12,7 @@ pub const CARD_DISK: Color32 = Color32::from_rgb(240, 150, 30);
 pub const CARD_TEMP: Color32 = Color32::from_rgb(230, 60, 60);
 pub const CARD_NET: Color32 = Color32::from_rgb(0, 190, 190);
 pub const CARD_RECORD: Color32 = Color32::from_rgb(230, 80, 140);
-pub const CARD_HEIGHT: f32 = 150.0; // all cards at least this tall, so cards in a row match
+pub const CARD_HEIGHT: f32 = 240.0; // every card at least this tall, so cards in a row match (raise if a card grows past it)
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
@@ -28,17 +28,20 @@ pub fn apply_theme(ctx: &egui::Context) {
     v.widgets.inactive.rounding = Rounding::same(8.0);
     v.widgets.hovered.rounding = Rounding::same(8.0);
     v.widgets.active.rounding = Rounding::same(8.0);
+    v.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, Color32::WHITE); // white text
     ctx.set_visuals(v);
 }
 
-pub fn draw_card(ui: &mut egui::Ui, accent: Color32, add_contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::none()
-        .fill(CARD.lerp_to_gamma(accent, 0.06))
-        .rounding(12.0)
-        .inner_margin(12.0)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.set_min_height(CARD_HEIGHT);
-            add_contents(ui);
-        });
+pub fn draw_card(
+    ui: &mut egui::Ui,
+    accent: Color32,
+    title: &str,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    egui::Frame::none().inner_margin(12.0).show(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        ui.set_min_height(CARD_HEIGHT);
+        ui.colored_label(accent, egui::RichText::new(title).strong());
+        add_contents(ui);
+    });
 }

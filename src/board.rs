@@ -338,3 +338,11 @@ pub fn resolve_board_role(
             _ => None,
         })
 }
+
+// board temperature shown on Home: the sensor labelled CPUTIN
+pub fn read_board_temp_sensor(board: &BoardData) -> Option<&BoardSensor> {
+    board
+        .temps
+        .iter()
+        .find(|s| s.label.to_lowercase().contains("cputin"))
+}

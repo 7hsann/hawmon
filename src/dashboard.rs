@@ -1,4 +1,5 @@
 use crate::board::BoardData;
+use crate::board::read_board_temp_sensor;
 use crate::cpu::{CpuData, CpuSpecs};
 use crate::disk::DiskData;
 use crate::gpu::GpuData;
@@ -24,11 +25,11 @@ pub struct DashboardInput<'a> {
     pub ram: &'a RamData,
     pub disks: &'a [DiskData],
     pub disk_usage: Option<(u64, u64)>,
-    pub board_temp: Option<f32>,
     pub power_watts: Option<f32>,
     pub stats: &'a Stats,
     pub board: &'a BoardData,
     pub os: &'a str,
+    pub focus_disk_details: &'a std::cell::Cell<bool>,
 }
 
 // "Linux Mint 22.3 · kernel 6.8.0-xx". Read once at start.
@@ -166,9 +167,9 @@ fn draw_metric_graphs(ui: &mut egui::Ui, color: egui::Color32, metrics: &[Metric
     let Some((main, rest)) = metrics.split_first() else {
         return;
     };
-    ui.label(egui::RichText::new(main.text.as_str()).size(32.0).strong());
+    ui.label(egui::RichText::new(main.text.as_str()).size(28.0).strong());
     ui.label(egui::RichText::new(main.label).weak());
-    draw_sparkline(ui, main.history, main.max, color, 70.0);
+    draw_sparkline(ui, main.history, main.max, color, 56.0);
     if rest.is_empty() {
         return;
     }
@@ -177,9 +178,15 @@ fn draw_metric_graphs(ui: &mut egui::Ui, color: egui::Color32, metrics: &[Metric
         for (col, m) in cols.iter_mut().zip(rest) {
             col.label(egui::RichText::new(m.text.as_str()).size(16.0).strong());
             col.label(egui::RichText::new(m.label).small().weak());
-            draw_sparkline(col, m.history, m.max, color.gamma_multiply(0.7), 32.0);
+            draw_sparkline(col, m.history, m.max, color.gamma_multiply(0.7), 28.0);
         }
     });
+}
+
+// one line, cut with "..." when too long; full text on hover
+fn draw_label_line(ui: &mut egui::Ui, text: String) {
+    ui.add(egui::Label::new(text.as_str()).truncate())
+        .on_hover_text(text.as_str());
 }
 
 fn fmt_value(v: Option<f32>, unit: &str) -> String {
@@ -188,8 +195,16 @@ fn fmt_value(v: Option<f32>, unit: &str) -> String {
 
 fn draw_card_cpu(ui: &mut egui::Ui, d: &DashboardInput) {
     let clock = read_stats_history(d.stats, "CPU clock (MHz)");
-    theme::draw_card(ui, theme::CARD_CPU, |ui| {
-        ui.colored_label(theme::CARD_CPU, "CPU");
+    theme::draw_card(ui, theme::CARD_CPU, "CPU", |ui| {
+        draw_label_line(
+            ui,
+            format!(
+                "{} ({} cores / {} threads)",
+                d.cpu.name,
+                d.specs.cores.map_or("N/A".into(), |c| c.to_string()),
+                d.specs.threads
+            ),
+        );
         draw_metric_graphs(
             ui,
             theme::CARD_CPU,
@@ -229,8 +244,8 @@ fn draw_card_gpu(ui: &mut egui::Ui, d: &DashboardInput, i: usize) {
         _ => "N/A".to_string(),
     };
     let vram_max = g.vram_total_mb.map_or(1.0, |t| t as f32).max(1.0);
-    theme::draw_card(ui, theme::CARD_GPU, |ui| {
-        ui.colored_label(theme::CARD_GPU, title);
+    theme::draw_card(ui, theme::CARD_GPU, &title, |ui| {
+        draw_label_line(ui, g.name.clone());
         draw_metric_graphs(
             ui,
             theme::CARD_GPU,
@@ -271,8 +286,7 @@ fn draw_card_memory(ui: &mut egui::Ui, d: &DashboardInput) {
         d.ram.used_mb as f32 / 1024.0,
         d.ram.total_mb as f32 / 1024.0
     );
-    theme::draw_card(ui, theme::CARD_MEMORY, |ui| {
-        ui.colored_label(theme::CARD_MEMORY, "Memory");
+    theme::draw_card(ui, theme::CARD_MEMORY, "Memory", |ui| {
         draw_metric_graphs(
             ui,
             theme::CARD_MEMORY,
@@ -290,21 +304,20 @@ fn draw_card_network(ui: &mut egui::Ui, d: &DashboardInput) {
     let down = read_stats_history(d.stats, "Network|down (B/s)");
     let up = read_stats_history(d.stats, "Network|up (B/s)");
     let last = |h: Option<&VecDeque<(f32, f32)>>| h.and_then(|h| h.back()).map(|p| p.1);
-    theme::draw_card(ui, theme::CARD_NET, |ui| {
-        ui.colored_label(theme::CARD_NET, "Network");
+    theme::draw_card(ui, theme::CARD_NET, "Network", |ui| {
         draw_metric_graphs(
             ui,
             theme::CARD_NET,
             &[
                 Metric {
                     label: "download",
-                    text: format!("↓ {}", fmt_rate(last(down))),
+                    text: fmt_rate(last(down)),
                     history: down,
                     max: read_history_max(down, 1024.0),
                 },
                 Metric {
                     label: "upload",
-                    text: format!("↑ {}", fmt_rate(last(up))),
+                    text: fmt_rate(last(up)),
                     history: up,
                     max: read_history_max(up, 1024.0),
                 },
@@ -313,10 +326,143 @@ fn draw_card_network(ui: &mut egui::Ui, d: &DashboardInput) {
     });
 }
 
+fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
+    let read = d.disks.iter()
+        .filter_map(|x| x.read_bps)
+        .reduce(|a, b| a + b);
+
+    let write = d.disks.iter()
+        .filter_map(|x| x.write_bps)
+        .reduce(|a, b| a + b);
+
+    let total_io = match (read, write) {
+        (Some(r), Some(w)) => Some(r + w),
+        (Some(r), None) => Some(r),
+        (None, Some(w)) => Some(w),
+        (None, None) => None,
+    };
+
+    let (percent, sizes) = match d.disk_usage {
+        Some((used, total)) => (
+            format!("{:.0}%", used as f32 / total as f32 * 100.0),
+            format!("{} / {}", fmt_disk_size(used), fmt_disk_size(total)),
+        ),
+        None => ("N/A".to_string(), "N/A".to_string()),
+    };
+
+    let avg_temp = {
+        let values: Vec<f32> = d.disks.iter()
+            .filter_map(|x| x.temp)
+            .collect();
+
+        (!values.is_empty())
+            .then(|| values.iter().sum::<f32>() / values.len() as f32)
+    };
+
+    let total_history = read_stats_history(
+        d.stats,
+        "Disk speed|total (B/s)",
+    );
+
+    let temp_history = read_stats_history(
+        d.stats,
+        "Disk temp (°C)",
+    );
+
+    let read_history = read_stats_history(
+        d.stats,
+        "Disk read|total (B/s)",
+    );
+
+    let write_history = read_stats_history(
+        d.stats,
+        "Disk write|total (B/s)",
+    );
+
+    theme::draw_card(ui, theme::CARD_DISK, "Disk", |ui| {
+        draw_metric_graphs(
+            ui,
+            theme::CARD_DISK,
+            &[
+                // BIG GRAPH
+                Metric {
+                    label: "total I/O",
+                    text: fmt_rate(total_io),
+                    history: total_history,
+                    max: read_history_max(total_history, 1024.0),
+                },
+
+                // SMALL GRAPH 1
+                Metric {
+                    label: "temp",
+                    text: fmt_value(avg_temp, "°C"),
+                    history: temp_history,
+                    max: 100.0,
+                },
+
+                // SMALL GRAPH 2
+                Metric {
+                    label: "read",
+                    text: fmt_rate(read),
+                    history: read_history,
+                    max: read_history_max(read_history, 1024.0),
+                },
+
+                // SMALL GRAPH 3
+                Metric {
+                    label: "write",
+                    text: fmt_rate(write),
+                    history: write_history,
+                    max: read_history_max(write_history, 1024.0),
+                },
+            ],
+        );
+
+        ui.add_space(6.0);
+
+        ui.label(format!("Used: {sizes} · {percent}"));
+
+        let disk_list = if d.disks.is_empty() {
+            "N/A".to_string()
+        } else {
+            d.disks
+                .iter()
+                .enumerate()
+                .map(|(i, disk)| format!("Disk {}: {}", i + 1, disk.name))
+                .collect::<Vec<_>>()
+                .join(" · ")
+        };
+
+        if ui.link(disk_list).clicked() {
+            d.focus_disk_details.set(true);
+        }
+    });
+}
+
+fn draw_card_motherboard(ui: &mut egui::Ui, d: &DashboardInput) {
+    let sensor = read_board_temp_sensor(d.board);
+    let history = sensor
+        .and_then(|s| read_stats_history(d.stats, &format!("Board temps|{} (°C)", s.label)));
+    theme::draw_card(ui, theme::CARD_TEMP, "Motherboard", |ui| {
+        draw_metric_graphs(
+            ui,
+            theme::CARD_TEMP,
+            &[Metric {
+                label: sensor.map_or("no CPUTIN sensor found", |s| s.label.as_str()),
+                text: fmt_value(sensor.map(|s| s.value), "°C"),
+                history,
+                max: 100.0,
+            }],
+        );
+        ui.add_space(6.0);
+        ui.label(format!("{} {}", d.board.vendor, d.board.name));
+        ui.label(format!("BIOS {}", d.board.bios));
+    });
+}
+
 fn draw_card_gpus(ui: &mut egui::Ui, d: &DashboardInput) {
     if d.gpus.is_empty() {
-        theme::draw_card(ui, theme::CARD_GPU, |ui| {
-            ui.colored_label(theme::CARD_GPU, "GPU");
+        theme::draw_card(ui, theme::CARD_GPU, "GPU", |ui| {
             ui.label("N/A");
         });
         return;
@@ -338,40 +484,6 @@ fn fmt_disk_size(bytes: u64) -> String {
     }
 }
 
-fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
-    let read = d.disks.iter().filter_map(|x| x.read_bps).reduce(|a, b| a + b);
-    let write = d.disks.iter().filter_map(|x| x.write_bps).reduce(|a, b| a + b);
-    let (percent, sizes) = match d.disk_usage {
-        Some((used, total)) => (
-            format!("{:.0}%", used as f32 / total as f32 * 100.0),
-            format!("{} / {}", fmt_disk_size(used), fmt_disk_size(total)),
-        ),
-        None => ("N/A".to_string(), "N/A".to_string()),
-    };
-    theme::draw_card(ui, theme::CARD_DISK, |ui| {
-        ui.colored_label(theme::CARD_DISK, "Disk");
-        ui.horizontal(|ui| {
-            ui.vertical(|ui| {
-                ui.label(egui::RichText::new(percent).size(40.0).strong());
-                ui.label(sizes);
-            });
-            ui.separator();
-            ui.vertical(|ui| {
-                ui.label(format!("Read    {}", fmt_rate(read)));
-                ui.label(format!("Write   {}", fmt_rate(write)));
-            });
-        });
-        let history = read_stats_history(d.stats, "Disk speed|total (B/s)");
-        draw_sparkline(
-            ui,
-            history,
-            read_history_max(history, 1024.0),
-            theme::CARD_DISK,
-            48.0,
-        );
-    });
-}
-
 // biggest value of the last GRAPH_SECS, so a sparkline scales itself (floor = smallest max)
 fn read_history_max(history: Option<&VecDeque<(f32, f32)>>, floor: f32) -> f32 {
     let Some(h) = history else { return floor };
@@ -391,8 +503,7 @@ fn draw_card_record(
     record: &mut RecordState,
     choice: &mut ExportChoice,
 ) {
-    theme::draw_card(ui, theme::CARD_RECORD, |ui| {
-        ui.colored_label(theme::CARD_RECORD, "Record");
+    theme::draw_card(ui, theme::CARD_RECORD, "Record", |ui| {
         let mut on = record.start.is_some();
         if ui.checkbox(&mut on, "Recording").changed() {
             record.start = if on { Some(std::time::Instant::now()) } else { None };
@@ -434,84 +545,6 @@ fn draw_card_record(
         if !record.msg.is_empty() {
             ui.small(record.msg.as_str());
         }
-    });
-}
-
-fn draw_arc_gauge(
-    ui: &mut egui::Ui,
-    value: Option<f32>,
-    max: f32,
-    color: egui::Color32,
-    text: &str,
-    label: &str,
-    size: f32,
-) {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
-    let center = rect.center();
-    let radius = size / 2.0 - 8.0;
-    // open at the bottom: starts at 135 degrees, sweeps 270 degrees clockwise
-    let arc = |to: f32| -> Vec<egui::Pos2> {
-        let start = 135.0_f32.to_radians();
-        let sweep = 270.0_f32.to_radians();
-        (0..=40)
-            .map(|k| {
-                let a = start + sweep * to * k as f32 / 40.0;
-                center + radius * egui::vec2(a.cos(), a.sin())
-            })
-            .collect()
-    };
-    ui.painter()
-        .add(egui::Shape::line(arc(1.0), egui::Stroke::new(10.0_f32, theme::BORDER)));
-    if let Some(v) = value {
-        let fraction = (v / max).clamp(0.0, 1.0);
-        if fraction > 0.0 {
-            ui.painter()
-                .add(egui::Shape::line(arc(fraction), egui::Stroke::new(10.0_f32, color)));
-        }
-    }
-    ui.painter().text(
-        center,
-        egui::Align2::CENTER_CENTER,
-        text,
-        egui::FontId::proportional(24.0),
-        ui.visuals().strong_text_color(),
-    );
-    ui.painter().text(
-        center + egui::vec2(0.0, 22.0),
-        egui::Align2::CENTER_CENTER,
-        label,
-        egui::FontId::proportional(14.0),
-        ui.visuals().weak_text_color(),
-    );
-}
-
-fn draw_card_temperature(ui: &mut egui::Ui, d: &DashboardInput) {
-    let cpu = d.cpu.temp_total;
-    let gpu = d.gpus.first().and_then(|g| g.temp);
-    let fmt = |t: Option<f32>| t.map_or("N/A".to_string(), |t| format!("{t:.0} °C"));
-    let color = match cpu {
-        Some(t) if t >= 85.0 => RED,
-        Some(t) if t >= 70.0 => YELLOW,
-        _ => GREEN,
-    };
-    theme::draw_card(ui, theme::CARD_TEMP, |ui| {
-        ui.colored_label(theme::CARD_TEMP, "Temperature");
-        ui.columns(2, |cols| {
-            cols[0].label(format!("CPU     {}", fmt(cpu)));
-            cols[0].label(format!("GPU     {}", fmt(gpu)));
-            cols[0].label(format!("VRM     {}", fmt(d.board_temp)));
-            cols[1].with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                draw_arc_gauge(
-                    ui,
-                    cpu,
-                    100.0,
-                    color,
-                    &cpu.map_or("N/A".to_string(), |t| format!("{t:.0}°C")),
-                    "CPU",
-                    110.0,
-                );
-            });
-        });
     });
 }
 
@@ -642,53 +675,28 @@ pub fn draw_dashboard(
     choice: &mut ExportChoice,
 ) {
     ui.heading("Dashboard");
-    egui::Frame::group(ui.style()).show(ui, |ui| {
+
+        // System information without border
+        egui::Frame::none().show(ui, |ui| {
         ui.strong(d.os);
-        ui.set_min_width(ui.available_width());
-        ui.label(format!(
-            "CPU: {} ({} cores / {} threads)",
-            d.cpu.name,
-            d.specs.cores.map_or("N/A".into(), |c| c.to_string()),
-            d.specs.threads
-        ));
-        if d.gpus.is_empty() {
-            ui.label("GPU: N/A");
-        }
-        for g in d.gpus {
-            ui.label(format!(
-                "GPU: {} ({} MB VRAM)",
-                g.name,
-                g.vram_total_mb.map_or("N/A".into(), |v| v.to_string())
-            ));
-        }
-        ui.label(format!("RAM: {} MB", d.ram.total_mb));
-        ui.label(format!("Board: {} {}", d.board.vendor, d.board.name));
-        let disks: Vec<String> = d
-            .disks
-            .iter()
-            .map(|x| format!("{} ({:.0} GB)", x.name, x.size_gb))
-            .collect();
-        ui.label(format!(
-            "Disks: {}",
-            if disks.is_empty() {
-                "N/A".into()
-            } else {
-                disks.join(", ")
-            }
-        ));
+
         ui.label(format!(
             "Hawmon uptime: {}",
             fmt_uptime(d.stats.start.elapsed().as_secs())
         ));
     });
+
     ui.add_space(8.0);
-    // two cards per row when the window is wide, stacked when narrow
+
+    // Two cards per row when wide, stacked when narrow
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
             draw_card_cpu(&mut cols[0], d);
             draw_card_gpus(&mut cols[1], d);
         });
+
         ui.add_space(8.0);
+
         ui.columns(2, |cols| {
             draw_card_memory(&mut cols[0], d);
             draw_card_disk(&mut cols[1], d);
@@ -696,15 +704,21 @@ pub fn draw_dashboard(
     } else {
         draw_card_cpu(ui, d);
         ui.add_space(8.0);
+
         draw_card_gpus(ui, d);
         ui.add_space(8.0);
+
         draw_card_memory(ui, d);
         ui.add_space(8.0);
+
         draw_card_disk(ui, d);
     }
+
     ui.add_space(8.0);
-    draw_card_temperature(ui, d);
+    draw_card_motherboard(ui, d);
+
     ui.add_space(8.0);
+
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
             draw_card_network(&mut cols[0], d);
@@ -715,8 +729,10 @@ pub fn draw_dashboard(
         ui.add_space(8.0);
         draw_card_record(ui, d, record, choice);
     }
+
     ui.add_space(8.0);
-    // two columns when the window is wide, one stacked column when it is narrow
+
+    // CPU and GPU details
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
             draw_dashboard_left(&mut cols[0], d);
@@ -727,12 +743,22 @@ pub fn draw_dashboard(
         ui.add_space(8.0);
         draw_dashboard_gpu(ui, d);
     }
+
     ui.add_space(8.0);
+
+    // Last 60 seconds graphs
     ui.strong("Last 60 seconds");
-    // as many graph columns as fit (each at least 170 wide), all sharing the free width
+
     let gap = 8.0;
-    let columns = (((ui.available_width() + gap) / (170.0 + gap)).floor() as usize).clamp(1, 5);
-    let graph_width = (ui.available_width() - gap * (columns as f32 - 1.0)) / columns as f32;
+
+    let columns = (((ui.available_width() + gap) / (170.0 + gap))
+        .floor() as usize)
+        .clamp(1, 5);
+
+    let graph_width =
+        (ui.available_width() - gap * (columns as f32 - 1.0))
+            / columns as f32;
+
     egui::Grid::new("dashboard_graphs")
         .spacing([gap, gap])
         .show(ui, |ui| {
@@ -753,11 +779,14 @@ pub fn draw_dashboard(
                         read_stats_history(d.stats, key),
                         100.0,
                         graph_width,
-                    )
+                    );
                 });
+
                 if (i + 1) % columns == 0 {
                     ui.end_row();
                 }
             }
         });
 }
+
+

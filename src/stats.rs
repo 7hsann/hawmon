@@ -109,33 +109,59 @@ pub fn record_stats_ram(stats: &mut Stats, ram: &RamData) {
     record_stats_value(stats, "RAM usage (%)", ram.usage);
 }
 
+
 pub fn record_stats_disk(stats: &mut Stats, disks: &[DiskData]) {
+    let temps: Vec<f32> = disks.iter().filter_map(|d| d.temp).collect();
+
+    if !temps.is_empty() {
+        let average = temps.iter().sum::<f32>() / temps.len() as f32;
+        record_stats_value(stats, "Disk temp (°C)", average);
+    }
+
+    // Keep individual disk temperatures
     for d in disks {
         if let Some(t) = d.temp {
-            record_stats_value(stats, &format!("Disk {} temp (°C)", d.device), t);
+            record_stats_value(
+                stats,
+                &format!("Disk {} temp (°C)", d.device),
+                t,
+            );
         }
     }
 }
 
-pub fn record_stats_io(stats: &mut Stats, net: &[crate::network::NetData], disks: &[DiskData]) {
+
+pub fn record_stats_io(
+    stats: &mut Stats,
+    net: &[crate::network::NetData],
+    disks: &[DiskData],
+) {
     if !net.is_empty() {
         record_stats_value(
             stats,
             "Network|down (B/s)",
             net.iter().map(|n| n.down_bps).sum::<f32>(),
         );
+
         record_stats_value(
             stats,
             "Network|up (B/s)",
             net.iter().map(|n| n.up_bps).sum::<f32>(),
         );
     }
-    if disks.iter().any(|d| d.read_bps.is_some()) {
-        let total: f32 = disks
-            .iter()
-            .map(|d| d.read_bps.unwrap_or(0.0) + d.write_bps.unwrap_or(0.0))
+
+    if disks.iter().any(|d| d.read_bps.is_some() || d.write_bps.is_some()) {
+        let read: f32 = disks.iter()
+            .map(|d| d.read_bps.unwrap_or(0.0))
             .sum();
-        record_stats_value(stats, "Disk speed|total (B/s)", total);
+
+        let write: f32 = disks.iter()
+            .map(|d| d.write_bps.unwrap_or(0.0))
+            .sum();
+
+        record_stats_value(stats, "Disk read|total (B/s)", read);
+        record_stats_value(stats, "Disk write|total (B/s)", write);
+        record_stats_value(stats, "Disk speed|total (B/s)", read + write);
     }
 }
 
