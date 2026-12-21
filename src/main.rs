@@ -265,6 +265,7 @@ impl eframe::App for HawmonApp {
             stats::record_stats_cpu(&mut self.stats, &self.cpu);
             stats::record_stats_ram(&mut self.stats, &self.ram);
             stats::record_stats_disk(&mut self.stats, &self.disk);
+            stats::record_stats_io(&mut self.stats, &self.net, &self.disk);
             let values = alerts::read_alert_values(&self.cpu, &self.gpu, &self.disk, &self.ram);
             self.alert_msgs =
                 alerts::check_alerts(&mut self.alert_state, &self.alert_rules, &values);

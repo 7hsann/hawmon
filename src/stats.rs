@@ -117,6 +117,28 @@ pub fn record_stats_disk(stats: &mut Stats, disks: &[DiskData]) {
     }
 }
 
+pub fn record_stats_io(stats: &mut Stats, net: &[crate::network::NetData], disks: &[DiskData]) {
+    if !net.is_empty() {
+        record_stats_value(
+            stats,
+            "Network|down (B/s)",
+            net.iter().map(|n| n.down_bps).sum::<f32>(),
+        );
+        record_stats_value(
+            stats,
+            "Network|up (B/s)",
+            net.iter().map(|n| n.up_bps).sum::<f32>(),
+        );
+    }
+    if disks.iter().any(|d| d.read_bps.is_some()) {
+        let total: f32 = disks
+            .iter()
+            .map(|d| d.read_bps.unwrap_or(0.0) + d.write_bps.unwrap_or(0.0))
+            .sum();
+        record_stats_value(stats, "Disk speed|total (B/s)", total);
+    }
+}
+
 pub fn record_stats_board(stats: &mut Stats, board: &BoardData) {
     for s in &board.temps {
         record_stats_value(stats, &format!("Board temps|{} (°C)", s.label), s.value);

@@ -303,6 +303,47 @@ fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
                 ui.label(format!("Write   {}", fmt_rate(write)));
             });
         });
+        let history = read_stats_history(d.stats, "Disk speed|total (B/s)");
+        draw_sparkline(
+            ui,
+            history,
+            read_history_max(history, 1024.0),
+            theme::CARD_DISK,
+            48.0,
+        );
+    });
+}
+
+// biggest value of the last GRAPH_SECS, so a sparkline scales itself (floor = smallest max)
+fn read_history_max(history: Option<&VecDeque<(f32, f32)>>, floor: f32) -> f32 {
+    let Some(h) = history else { return floor };
+    let Some(&(now_t, _)) = h.back() else { return floor };
+    h.iter()
+        .filter(|(t, _)| now_t - *t <= GRAPH_SECS)
+        .map(|(_, v)| *v)
+        .fold(floor, f32::max)
+}
+
+fn draw_card_network(ui: &mut egui::Ui, d: &DashboardInput) {
+    let down_history = read_stats_history(d.stats, "Network|down (B/s)");
+    let down = down_history.and_then(|h| h.back()).map(|p| p.1);
+    let up = read_stats_history(d.stats, "Network|up (B/s)")
+        .and_then(|h| h.back())
+        .map(|p| p.1);
+    theme::draw_card(ui, theme::CARD_NET, |ui| {
+        ui.colored_label(theme::CARD_NET, "Network");
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("↓ {}", fmt_rate(down))).size(20.0).strong());
+            ui.add_space(12.0);
+            ui.label(egui::RichText::new(format!("↑ {}", fmt_rate(up))).size(20.0).strong());
+        });
+        draw_sparkline(
+            ui,
+            down_history,
+            read_history_max(down_history, 1024.0),
+            theme::CARD_NET,
+            48.0,
+        );
     });
 }
 
@@ -555,6 +596,12 @@ pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
     }
     ui.add_space(8.0);
     draw_card_temperature(ui, d);
+    ui.add_space(8.0);
+    if ui.available_width() >= 640.0 {
+        ui.columns(2, |cols| draw_card_network(&mut cols[0], d));
+    } else {
+        draw_card_network(ui, d);
+    }
     ui.add_space(8.0);
     // two columns when the window is wide, one stacked column when it is narrow
     if ui.available_width() >= 640.0 {
