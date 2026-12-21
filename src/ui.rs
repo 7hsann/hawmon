@@ -344,7 +344,8 @@ pub fn draw_stats(ui: &mut egui::Ui, stats: &Stats) -> bool {
     }
     reset
 }
-fn fmt_rate(v: Option<f32>) -> String {
+
+pub fn fmt_rate(v: Option<f32>) -> String {
     v.map_or("N/A".into(), |b| {
         if b >= 1e6 {
             format!("{:.1} MB/s", b / 1e6)

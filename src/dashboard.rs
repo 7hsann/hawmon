@@ -5,6 +5,7 @@ use crate::gpu::GpuData;
 use crate::ram::RamData;
 use crate::stats::{Stats, read_stats_history};
 use crate::theme;
+use crate::ui::fmt_rate;
 
 use eframe::egui;
 use std::collections::VecDeque;
@@ -21,6 +22,7 @@ pub struct DashboardInput<'a> {
     pub gpus: &'a [GpuData],
     pub ram: &'a RamData,
     pub disks: &'a [DiskData],
+    pub disk_usage: Option<(u64, u64)>,
     pub power_watts: Option<f32>,
     pub stats: &'a Stats,
     pub board: &'a BoardData,
@@ -207,6 +209,102 @@ fn draw_card_memory(ui: &mut egui::Ui, d: &DashboardInput) {
     });
 }
 
+fn draw_card_gpu(ui: &mut egui::Ui, d: &DashboardInput, i: usize) {
+    let g = &d.gpus[i];
+    let title = if d.gpus.len() > 1 {
+        format!("GPU {i}")
+    } else {
+        "GPU".to_string()
+    };
+    let vram = match (g.vram_used_mb, g.vram_total_mb) {
+        (Some(u), Some(t)) => format!("{:.1} / {:.0} GB", u as f32 / 1024.0, t as f32 / 1024.0),
+        _ => "N/A".to_string(),
+    };
+    theme::draw_card(ui, theme::CARD_GPU, |ui| {
+        ui.colored_label(theme::CARD_GPU, title);
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(
+                    egui::RichText::new(g.usage.map_or("N/A".into(), |u| format!("{u:.0}%")))
+                        .size(40.0)
+                        .strong(),
+                );
+                ui.label(g.clock_core.map_or("N/A".into(), |c| format!("{c:.0} MHz")));
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.label(format!(
+                    "Temp    {}",
+                    g.temp.map_or("N/A".into(), |t| format!("{t:.0} °C"))
+                ));
+                ui.label(format!(
+                    "Power   {}",
+                    g.power.map_or("N/A".into(), |p| format!("{p:.0} W"))
+                ));
+                ui.label(format!("VRAM    {vram}"));
+            });
+        });
+        draw_sparkline(
+            ui,
+            read_stats_history(d.stats, &format!("GPU {i} usage (%)")),
+            100.0,
+            theme::CARD_GPU,
+            48.0,
+        );
+    });
+}
+
+fn draw_card_gpus(ui: &mut egui::Ui, d: &DashboardInput) {
+    if d.gpus.is_empty() {
+        theme::draw_card(ui, theme::CARD_GPU, |ui| {
+            ui.colored_label(theme::CARD_GPU, "GPU");
+            ui.label("N/A");
+        });
+        return;
+    }
+    for i in 0..d.gpus.len() {
+        if i > 0 {
+            ui.add_space(8.0);
+        }
+        draw_card_gpu(ui, d, i);
+    }
+}
+
+fn fmt_disk_size(bytes: u64) -> String {
+    let gb = bytes as f32 / 1e9;
+    if gb >= 1000.0 {
+        format!("{:.1} TB", gb / 1000.0)
+    } else {
+        format!("{gb:.0} GB")
+    }
+}
+
+fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
+    let read = d.disks.iter().filter_map(|x| x.read_bps).reduce(|a, b| a + b);
+    let write = d.disks.iter().filter_map(|x| x.write_bps).reduce(|a, b| a + b);
+    let (percent, sizes) = match d.disk_usage {
+        Some((used, total)) => (
+            format!("{:.0}%", used as f32 / total as f32 * 100.0),
+            format!("{} / {}", fmt_disk_size(used), fmt_disk_size(total)),
+        ),
+        None => ("N/A".to_string(), "N/A".to_string()),
+    };
+    theme::draw_card(ui, theme::CARD_DISK, |ui| {
+        ui.colored_label(theme::CARD_DISK, "Disk");
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(percent).size(40.0).strong());
+                ui.label(sizes);
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.label(format!("Read    {}", fmt_rate(read)));
+                ui.label(format!("Write   {}", fmt_rate(write)));
+            });
+        });
+    });
+}
+
 fn draw_dashboard_left(ui: &mut egui::Ui, d: &DashboardInput) {
     ui.strong("CPU");
     let usage = d.cpu.usage_total;
@@ -356,16 +454,25 @@ pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
         ));
     });
     ui.add_space(8.0);
-    // two cards side by side when the window is wide, stacked when narrow
+    // two cards per row when the window is wide, stacked when narrow
     if ui.available_width() >= 640.0 {
         ui.columns(2, |cols| {
             draw_card_cpu(&mut cols[0], d);
-            draw_card_memory(&mut cols[1], d);
+            draw_card_gpus(&mut cols[1], d);
+        });
+        ui.add_space(8.0);
+        ui.columns(2, |cols| {
+            draw_card_memory(&mut cols[0], d);
+            draw_card_disk(&mut cols[1], d);
         });
     } else {
         draw_card_cpu(ui, d);
         ui.add_space(8.0);
+        draw_card_gpus(ui, d);
+        ui.add_space(8.0);
         draw_card_memory(ui, d);
+        ui.add_space(8.0);
+        draw_card_disk(ui, d);
     }
     ui.add_space(8.0);
     // two columns when the window is wide, one stacked column when it is narrow

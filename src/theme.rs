@@ -5,10 +5,11 @@ pub const PANEL: Color32 = Color32::from_rgb(12, 18, 36); // window background
 pub const CARD: Color32 = Color32::from_rgb(18, 26, 48); // popups, windows
 pub const BORDER: Color32 = Color32::from_rgb(40, 52, 84);
 pub const ACCENT: Color32 = Color32::from_rgb(30, 144, 255); // selection, active widgets
-
 pub const CARD_CPU: Color32 = Color32::from_rgb(30, 144, 255);
-
 pub const CARD_MEMORY: Color32 = Color32::from_rgb(160, 80, 240);
+pub const CARD_GPU: Color32 = Color32::from_rgb(50, 200, 80);
+pub const CARD_DISK: Color32 = Color32::from_rgb(240, 150, 30);
+pub const CARD_HEIGHT: f32 = 150.0; // all cards at least this tall, so cards in a row match
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
@@ -35,6 +36,7 @@ pub fn draw_card(ui: &mut egui::Ui, accent: Color32, add_contents: impl FnOnce(&
         .inner_margin(12.0)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
+            ui.set_min_height(CARD_HEIGHT);
             add_contents(ui);
         });
 }

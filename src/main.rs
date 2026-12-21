@@ -71,6 +71,7 @@ struct HawmonApp {
     ram: ram::RamData,
     disk: Vec<disk::DiskData>,
     disk_health: HashMap<String, String>,
+    disk_usage: Option<(u64, u64)>,
     ram_modules: String, // "" = not read yet
     power_tx: mpsc::Sender<f32>,
     power_rx: mpsc::Receiver<f32>,
@@ -136,6 +137,7 @@ impl HawmonApp {
             ram,
             disk: disk::read_disk_data(),
             disk_health: HashMap::new(),
+            disk_usage: disk::read_disk_usage(),
             ram_modules: String::new(),
             power_tx,
             power_rx,
@@ -252,6 +254,7 @@ impl eframe::App for HawmonApp {
             self.cpu = cpu::read_cpu_data(&self.sys);
             self.ram = ram::read_ram_data(&self.sys);
             self.disk = disk::read_disk_data();
+            self.disk_usage = disk::read_disk_usage();
             let io_now = disk::read_disk_io();
             disk::read_disk_speed(&mut self.disk, &self.io_prev, &io_now, secs);
             self.io_prev = io_now;
@@ -313,6 +316,7 @@ impl eframe::App for HawmonApp {
                             gpus: &self.gpu,
                             ram: &self.ram,
                             disks: &self.disk,
+                            disk_usage: self.disk_usage,
                             power_watts: self.power_watts,
                             stats: &self.stats,
                             board: &self.board,

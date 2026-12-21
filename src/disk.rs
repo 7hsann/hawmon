@@ -191,3 +191,28 @@ pub fn read_disk_health(device: &str) -> Result<String, String> {
     }
     Ok(lines.join("\n"))
 }
+
+// used and total bytes of all real mounted disks (one count per device)
+pub fn read_disk_usage() -> Option<(u64, u64)> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    let mut seen = std::collections::HashSet::new();
+    let (mut used, mut total) = (0_u64, 0_u64);
+    for disk in disks.list() {
+        let name = disk.name().to_string_lossy().to_string();
+        let fs = disk.file_system().to_string_lossy().to_string();
+        if !name.starts_with("/dev/")
+            || name.starts_with("/dev/loop")
+            || fs == "squashfs"
+            || !seen.insert(name)
+        {
+            continue;
+        }
+        total += disk.total_space();
+        used += disk.total_space().saturating_sub(disk.available_space());
+    }
+    if total == 0 {
+        None
+    } else {
+        Some((used, total))
+    }
+}
