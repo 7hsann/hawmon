@@ -8,6 +8,8 @@ pub const ACCENT: Color32 = Color32::from_rgb(30, 144, 255); // selection, activ
 
 pub const CARD_CPU: Color32 = Color32::from_rgb(30, 144, 255);
 
+pub const CARD_MEMORY: Color32 = Color32::from_rgb(160, 80, 240);
+
 pub fn apply_theme(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;

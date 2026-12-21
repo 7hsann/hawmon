@@ -188,6 +188,25 @@ fn draw_card_cpu(ui: &mut egui::Ui, d: &DashboardInput) {
     });
 }
 
+fn draw_card_memory(ui: &mut egui::Ui, d: &DashboardInput) {
+    theme::draw_card(ui, theme::CARD_MEMORY, |ui| {
+        ui.colored_label(theme::CARD_MEMORY, "Memory");
+        ui.label(egui::RichText::new(format!("{:.0}%", d.ram.usage)).size(40.0).strong());
+        ui.label(format!(
+            "{:.1} / {:.1} GB",
+            d.ram.used_mb as f32 / 1024.0,
+            d.ram.total_mb as f32 / 1024.0
+        ));
+        draw_sparkline(
+            ui,
+            read_stats_history(d.stats, "RAM usage (%)"),
+            100.0,
+            theme::CARD_MEMORY,
+            48.0,
+        );
+    });
+}
+
 fn draw_dashboard_left(ui: &mut egui::Ui, d: &DashboardInput) {
     ui.strong("CPU");
     let usage = d.cpu.usage_total;
@@ -337,7 +356,17 @@ pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
         ));
     });
     ui.add_space(8.0);
-    draw_card_cpu(ui, d);
+    // two cards side by side when the window is wide, stacked when narrow
+    if ui.available_width() >= 640.0 {
+        ui.columns(2, |cols| {
+            draw_card_cpu(&mut cols[0], d);
+            draw_card_memory(&mut cols[1], d);
+        });
+    } else {
+        draw_card_cpu(ui, d);
+        ui.add_space(8.0);
+        draw_card_memory(ui, d);
+    }
     ui.add_space(8.0);
     // two columns when the window is wide, one stacked column when it is narrow
     if ui.available_width() >= 640.0 {
