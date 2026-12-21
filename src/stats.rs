@@ -159,8 +159,8 @@ pub fn record_stats_io(
             .map(|d| d.write_bps.unwrap_or(0.0))
             .sum();
 
-        record_stats_value(stats, "Disk read|total (B/s)", read);
-        record_stats_value(stats, "Disk write|total (B/s)", write);
+        record_stats_value(stats, "Disk speed|read (B/s)", read);
+        record_stats_value(stats, "Disk speed|write (B/s)", write);
         record_stats_value(stats, "Disk speed|total (B/s)", read + write);
     }
 }

@@ -162,23 +162,159 @@ struct Metric<'a> {
     max: f32,
 }
 
-// first metric = big graph, the others = smaller graphs side by side below it
-fn draw_metric_graphs(ui: &mut egui::Ui, color: egui::Color32, metrics: &[Metric]) {
-    let Some((main, rest)) = metrics.split_first() else {
-        return;
+// what the big slot under the card name shows
+enum Big {
+    Battery(Option<f32>),     // usage 0..100 as a battery
+    Text(String),             // plain big text (speeds)
+    Speedometer(Option<f32>), // temperature 0..100 °C
+}
+
+// items of the small row at the bottom of a card
+enum Small<'a> {
+    Graph(Metric<'a>),
+    Speedometer { label: &'a str, value: Option<f32> },
+}
+
+// "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz" -> "Intel Xeon E5-2680 v4"
+// "Advanced Micro Devices, Inc. [AMD/ATI] Polaris 20 XL [Radeon RX 580 2048SP]" -> "AMD Radeon RX 580 2048SP"
+fn short_name(name: &str) -> String {
+    let brand = if name.contains("AMD") || name.contains("Advanced Micro Devices") {
+        Some("AMD")
+    } else if name.contains("NVIDIA") {
+        Some("NVIDIA")
+    } else {
+        None
     };
-    ui.label(egui::RichText::new(main.text.as_str()).size(28.0).strong());
-    ui.label(egui::RichText::new(main.label).weak());
-    draw_sparkline(ui, main.history, main.max, color, 56.0);
-    if rest.is_empty() {
+    if let (Some(brand), Some(start)) = (brand, name.rfind('[')) {
+        if let Some(len) = name[start..].find(']') {
+            let model = &name[start + 1..start + len];
+            if !model.contains('/') {
+                return format!("{brand} {model}");
+            }
+        }
+    }
+    name.split(" @ ")
+        .next()
+        .unwrap_or(name)
+        .replace("(R)", "")
+        .replace("(TM)", "")
+        .replace(" CPU", "")
+        .replace(" Processor", "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// usage as a thin health bar, the percent in front of it
+fn draw_battery(ui: &mut egui::Ui, value: Option<f32>, color: egui::Color32) {
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(value.map_or("N/A".to_string(), |v| format!("{v:.0}%")))
+                .size(20.0)
+                .strong(),
+        );
+        let width = ui.available_width().max(40.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 13.0), egui::Sense::hover());
+        let painter = ui.painter();
+        painter.rect_stroke(rect, 4.0, egui::Stroke::new(1.5_f32, egui::Color32::WHITE));
+        if let Some(v) = value {
+            let inner = rect.shrink(2.5);
+            let fraction = (v / 100.0).clamp(0.0, 1.0);
+            let fill = egui::Rect::from_min_size(
+                inner.min,
+                egui::vec2(inner.width() * fraction, inner.height()),
+            );
+            painter.rect_filled(fill, 2.0, color);
+        }
+    });
+}
+
+// arc open at the bottom (240 degrees), needle, value in the middle
+fn draw_speedometer(ui: &mut egui::Ui, value: Option<f32>, color: egui::Color32, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size * 0.8), egui::Sense::hover());
+    let center = egui::pos2(rect.center().x, rect.top() + size * 0.5);
+    let radius = size * 0.5 - 6.0;
+    let start = 150.0_f32.to_radians();
+    let sweep = 240.0_f32.to_radians();
+    let point = |fraction: f32, r: f32| {
+        let a = start + sweep * fraction;
+        center + r * egui::vec2(a.cos(), a.sin())
+    };
+    let arc = |to: f32| -> Vec<egui::Pos2> {
+        (0..=30)
+            .map(|k| point(to * k as f32 / 30.0, radius))
+            .collect()
+    };
+    let painter = ui.painter();
+    painter.add(egui::Shape::line(arc(1.0), egui::Stroke::new(6.0_f32, theme::BORDER)));
+    if let Some(v) = value {
+        let fraction = (v / 100.0).clamp(0.0, 1.0);
+        if fraction > 0.0 {
+            painter.add(egui::Shape::line(arc(fraction), egui::Stroke::new(6.0_f32, color)));
+        }
+        painter.line_segment(
+            [center, point(fraction, radius - 8.0)],
+            egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
+        );
+    }
+    painter.circle_filled(center, 3.5, egui::Color32::WHITE);
+    painter.text(
+        center + egui::vec2(0.0, radius * 0.55),
+        egui::Align2::CENTER_CENTER,
+        value.map_or("N/A".to_string(), |v| format!("{v:.0}°C")),
+        egui::FontId::proportional(14.0),
+        egui::Color32::WHITE,
+    );
+}
+
+// card body: name + big widget (left) | details (right), main graph, small row
+fn draw_card_body(
+    ui: &mut egui::Ui,
+    color: egui::Color32,
+    name: &str,
+    big: Big,
+    details: &[String],
+    history: Option<&VecDeque<(f32, f32)>>,
+    max: f32,
+    smalls: &[Small],
+) {
+    ui.columns(2, |cols| {
+        if !name.is_empty() {
+            draw_label_line(&mut cols[0], name.to_string());
+        }
+        match big {
+            Big::Battery(v) => draw_battery(&mut cols[0], v, color),
+            Big::Text(t) => {
+                cols[0].label(egui::RichText::new(t).size(28.0).strong());
+            }
+            Big::Speedometer(v) => draw_speedometer(&mut cols[0], v, color, 90.0),
+        }
+        for line in details {
+            cols[1].label(line.as_str());
+        }
+    });
+    // max <= 0.0 = card has no main graph
+    if max > 0.0 {
+        ui.add_space(4.0);
+        draw_sparkline(ui, history, max, color, 48.0);
+    }
+    if smalls.is_empty() {
         return;
     }
     ui.add_space(6.0);
-    ui.columns(rest.len(), |cols| {
-        for (col, m) in cols.iter_mut().zip(rest) {
-            col.label(egui::RichText::new(m.text.as_str()).size(16.0).strong());
-            col.label(egui::RichText::new(m.label).small().weak());
-            draw_sparkline(col, m.history, m.max, color.gamma_multiply(0.7), 28.0);
+    ui.columns(smalls.len(), |cols| {
+        for (col, s) in cols.iter_mut().zip(smalls) {
+            match s {
+                Small::Graph(m) => {
+                    col.label(egui::RichText::new(m.text.as_str()).size(16.0).strong());
+                    col.label(egui::RichText::new(m.label).small().weak());
+                    draw_sparkline(col, m.history, m.max, color.gamma_multiply(0.7), 28.0);
+                }
+                Small::Speedometer { label, value } => {
+                    draw_speedometer(col, *value, color, 84.0);
+                    col.label(egui::RichText::new(*label).small().weak());
+                }
+            }
         }
     });
 }
@@ -195,38 +331,37 @@ fn fmt_value(v: Option<f32>, unit: &str) -> String {
 
 fn draw_card_cpu(ui: &mut egui::Ui, d: &DashboardInput) {
     let clock = read_stats_history(d.stats, "CPU clock (MHz)");
+    let mut details = vec![format!(
+        "{} cores / {} threads",
+        d.specs.cores.map_or("N/A".into(), |c| c.to_string()),
+        d.specs.threads
+    )];
+    if let Some(m) = d.specs.max_mhz {
+        details.push(format!("Max {m} MHz"));
+    }
+    if !d.specs.cache.is_empty() {
+        details.push(format!("Cache {}", d.specs.cache));
+    }
     theme::draw_card(ui, theme::CARD_CPU, "CPU", |ui| {
-        draw_label_line(
-            ui,
-            format!(
-                "{} ({} cores / {} threads)",
-                d.cpu.name,
-                d.specs.cores.map_or("N/A".into(), |c| c.to_string()),
-                d.specs.threads
-            ),
-        );
-        draw_metric_graphs(
+        draw_card_body(
             ui,
             theme::CARD_CPU,
+            &short_name(&d.cpu.name),
+            Big::Battery(Some(d.cpu.usage_total)),
+            &details,
+            read_stats_history(d.stats, "CPU usage (%)"),
+            100.0,
             &[
-                Metric {
-                    label: "usage",
-                    text: format!("{:.0}%", d.cpu.usage_total),
-                    history: read_stats_history(d.stats, "CPU usage (%)"),
-                    max: 100.0,
-                },
-                Metric {
+                Small::Speedometer {
                     label: "temp",
-                    text: fmt_value(d.cpu.temp_total, "°C"),
-                    history: read_stats_history(d.stats, "CPU temp (°C)"),
-                    max: 100.0,
+                    value: d.cpu.temp_total,
                 },
-                Metric {
+                Small::Graph(Metric {
                     label: "clock",
                     text: fmt_value(d.cpu.clock_total.map(|c| c as f32), "MHz"),
                     history: clock,
                     max: read_history_max(clock, 3000.0),
-                },
+                }),
             ],
         );
     });
@@ -244,58 +379,54 @@ fn draw_card_gpu(ui: &mut egui::Ui, d: &DashboardInput, i: usize) {
         _ => "N/A".to_string(),
     };
     let vram_max = g.vram_total_mb.map_or(1.0, |t| t as f32).max(1.0);
+    let details = vec![
+        format!("Power {}", fmt_value(g.power, "W")),
+        format!("Core {}", fmt_value(g.clock_core, "MHz")),
+        format!("Memory {}", fmt_value(g.clock_mem, "MHz")),
+    ];
     theme::draw_card(ui, theme::CARD_GPU, &title, |ui| {
-        draw_label_line(ui, g.name.clone());
-        draw_metric_graphs(
+        draw_card_body(
             ui,
             theme::CARD_GPU,
+            &short_name(&g.name),
+            Big::Battery(g.usage),
+            &details,
+            read_stats_history(d.stats, &format!("GPU {i} usage (%)")),
+            100.0,
             &[
-                Metric {
-                    label: "usage",
-                    text: fmt_value(g.usage, "%"),
-                    history: read_stats_history(d.stats, &format!("GPU {i} usage (%)")),
-                    max: 100.0,
-                },
-                Metric {
+                Small::Speedometer {
                     label: "temp",
-                    text: fmt_value(g.temp, "°C"),
-                    history: read_stats_history(d.stats, &format!("GPU {i} temp (°C)")),
-                    max: 100.0,
+                    value: g.temp,
                 },
-                Metric {
+                Small::Graph(Metric {
                     label: "VRAM",
                     text: vram,
                     history: read_stats_history(d.stats, &format!("GPU {i} VRAM used (MB)")),
                     max: vram_max,
-                },
+                }),
             ],
         );
-        ui.add_space(6.0);
-        ui.label(format!(
-            "Power {}   Core {}   Memory {}",
-            fmt_value(g.power, "W"),
-            fmt_value(g.clock_core, "MHz"),
-            fmt_value(g.clock_mem, "MHz")
-        ));
     });
 }
 
 fn draw_card_memory(ui: &mut egui::Ui, d: &DashboardInput) {
-    let sizes = format!(
-        "{:.1} / {:.1} GB",
-        d.ram.used_mb as f32 / 1024.0,
-        d.ram.total_mb as f32 / 1024.0
-    );
+    let used = d.ram.used_mb as f32 / 1024.0;
+    let total = d.ram.total_mb as f32 / 1024.0;
+    let details = vec![
+        format!("Used {used:.1} GB"),
+        format!("Total {total:.1} GB"),
+        format!("Free {:.1} GB", (total - used).max(0.0)),
+    ];
     theme::draw_card(ui, theme::CARD_MEMORY, "Memory", |ui| {
-        draw_metric_graphs(
+        draw_card_body(
             ui,
             theme::CARD_MEMORY,
-            &[Metric {
-                label: &sizes,
-                text: format!("{:.0}%", d.ram.usage),
-                history: read_stats_history(d.stats, "RAM usage (%)"),
-                max: 100.0,
-            }],
+            "System memory",
+            Big::Battery(Some(d.ram.usage)),
+            &details,
+            read_stats_history(d.stats, "RAM usage (%)"),
+            100.0,
+            &[],
         );
     });
 }
@@ -305,137 +436,76 @@ fn draw_card_network(ui: &mut egui::Ui, d: &DashboardInput) {
     let up = read_stats_history(d.stats, "Network|up (B/s)");
     let last = |h: Option<&VecDeque<(f32, f32)>>| h.and_then(|h| h.back()).map(|p| p.1);
     theme::draw_card(ui, theme::CARD_NET, "Network", |ui| {
-        draw_metric_graphs(
+        draw_card_body(
             ui,
             theme::CARD_NET,
-            &[
-                Metric {
-                    label: "download",
-                    text: fmt_rate(last(down)),
-                    history: down,
-                    max: read_history_max(down, 1024.0),
-                },
-                Metric {
-                    label: "upload",
-                    text: fmt_rate(last(up)),
-                    history: up,
-                    max: read_history_max(up, 1024.0),
-                },
-            ],
+            "Download",
+            Big::Text(fmt_rate(last(down))),
+            &[],
+            down,
+            read_history_max(down, 1024.0),
+            &[Small::Graph(Metric {
+                label: "upload",
+                text: fmt_rate(last(up)),
+                history: up,
+                max: read_history_max(up, 1024.0),
+            })],
         );
     });
 }
 
 fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
-    let read = d.disks.iter()
-        .filter_map(|x| x.read_bps)
-        .reduce(|a, b| a + b);
-
-    let write = d.disks.iter()
-        .filter_map(|x| x.write_bps)
-        .reduce(|a, b| a + b);
-
-    let total_io = match (read, write) {
-        (Some(r), Some(w)) => Some(r + w),
-        (Some(r), None) => Some(r),
-        (None, Some(w)) => Some(w),
-        (None, None) => None,
-    };
-
-    let (percent, sizes) = match d.disk_usage {
-        Some((used, total)) => (
-            format!("{:.0}%", used as f32 / total as f32 * 100.0),
-            format!("{} / {}", fmt_disk_size(used), fmt_disk_size(total)),
-        ),
-        None => ("N/A".to_string(), "N/A".to_string()),
-    };
-
+    let read = d.disks.iter().filter_map(|x| x.read_bps).reduce(|a, b| a + b);
+    let write = d.disks.iter().filter_map(|x| x.write_bps).reduce(|a, b| a + b);
+    let usage = d
+        .disk_usage
+        .map(|(used, total)| used as f32 / total as f32 * 100.0);
     let avg_temp = {
-        let values: Vec<f32> = d.disks.iter()
-            .filter_map(|x| x.temp)
-            .collect();
-
-        (!values.is_empty())
-            .then(|| values.iter().sum::<f32>() / values.len() as f32)
+        let values: Vec<f32> = d.disks.iter().filter_map(|x| x.temp).collect();
+        (!values.is_empty()).then(|| values.iter().sum::<f32>() / values.len() as f32)
     };
-
-    let total_history = read_stats_history(
-        d.stats,
-        "Disk speed|total (B/s)",
-    );
-
-    let temp_history = read_stats_history(
-        d.stats,
-        "Disk temp (°C)",
-    );
-
-    let read_history = read_stats_history(
-        d.stats,
-        "Disk read|total (B/s)",
-    );
-
-    let write_history = read_stats_history(
-        d.stats,
-        "Disk write|total (B/s)",
-    );
-
+    let connected = match d.disks.len() {
+        1 => "1 disk connected".to_string(),
+        n => format!("{n} disks connected"),
+    };
+    let mut details = Vec::new();
+    for x in d.disks {
+        details.push(x.name.clone());
+        details.push(format!("R {} · W {}", fmt_rate(x.read_bps), fmt_rate(x.write_bps)));
+    }
+    let read_history = read_stats_history(d.stats, "Disk speed|read (B/s)");
+    let write_history = read_stats_history(d.stats, "Disk speed|write (B/s)");
     theme::draw_card(ui, theme::CARD_DISK, "Disk", |ui| {
-        draw_metric_graphs(
+        if ui.link(connected.as_str()).clicked() {
+            d.focus_disk_details.set(true);
+        }
+        draw_card_body(
             ui,
             theme::CARD_DISK,
+            "",
+            Big::Battery(usage),
+            &details,
+            None,
+            0.0,
             &[
-                // BIG GRAPH
-                Metric {
-                    label: "total I/O",
-                    text: fmt_rate(total_io),
-                    history: total_history,
-                    max: read_history_max(total_history, 1024.0),
-                },
-
-                // SMALL GRAPH 1
-                Metric {
+                Small::Speedometer {
                     label: "temp",
-                    text: fmt_value(avg_temp, "°C"),
-                    history: temp_history,
-                    max: 100.0,
+                    value: avg_temp,
                 },
-
-                // SMALL GRAPH 2
-                Metric {
+                Small::Graph(Metric {
                     label: "read",
                     text: fmt_rate(read),
                     history: read_history,
                     max: read_history_max(read_history, 1024.0),
-                },
-
-                // SMALL GRAPH 3
-                Metric {
+                }),
+                Small::Graph(Metric {
                     label: "write",
                     text: fmt_rate(write),
                     history: write_history,
                     max: read_history_max(write_history, 1024.0),
-                },
+                }),
             ],
         );
-
-        ui.add_space(6.0);
-
-        ui.label(format!("Used: {sizes} · {percent}"));
-
-        let disk_list = if d.disks.is_empty() {
-            "N/A".to_string()
-        } else {
-            d.disks
-                .iter()
-                .enumerate()
-                .map(|(i, disk)| format!("Disk {}: {}", i + 1, disk.name))
-                .collect::<Vec<_>>()
-                .join(" · ")
-        };
-
-        if ui.link(disk_list).clicked() {
-            d.focus_disk_details.set(true);
-        }
     });
 }
 
@@ -443,20 +513,21 @@ fn draw_card_motherboard(ui: &mut egui::Ui, d: &DashboardInput) {
     let sensor = read_board_temp_sensor(d.board);
     let history = sensor
         .and_then(|s| read_stats_history(d.stats, &format!("Board temps|{} (°C)", s.label)));
+    let details = vec![
+        format!("BIOS {}", d.board.bios),
+        format!("Sensor {}", sensor.map_or("CPUTIN not found", |s| s.label.as_str())),
+    ];
     theme::draw_card(ui, theme::CARD_TEMP, "Motherboard", |ui| {
-        draw_metric_graphs(
+        draw_card_body(
             ui,
             theme::CARD_TEMP,
-            &[Metric {
-                label: sensor.map_or("no CPUTIN sensor found", |s| s.label.as_str()),
-                text: fmt_value(sensor.map(|s| s.value), "°C"),
-                history,
-                max: 100.0,
-            }],
+            &format!("{} {}", d.board.vendor, d.board.name),
+            Big::Speedometer(sensor.map(|s| s.value)),
+            &details,
+            history,
+            100.0,
+            &[],
         );
-        ui.add_space(6.0);
-        ui.label(format!("{} {}", d.board.vendor, d.board.name));
-        ui.label(format!("BIOS {}", d.board.bios));
     });
 }
 
@@ -472,15 +543,6 @@ fn draw_card_gpus(ui: &mut egui::Ui, d: &DashboardInput) {
             ui.add_space(8.0);
         }
         draw_card_gpu(ui, d, i);
-    }
-}
-
-fn fmt_disk_size(bytes: u64) -> String {
-    let gb = bytes as f32 / 1e9;
-    if gb >= 1000.0 {
-        format!("{:.1} TB", gb / 1000.0)
-    } else {
-        format!("{gb:.0} GB")
     }
 }
 

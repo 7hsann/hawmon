@@ -12,7 +12,7 @@ pub const CARD_DISK: Color32 = Color32::from_rgb(240, 150, 30);
 pub const CARD_TEMP: Color32 = Color32::from_rgb(230, 60, 60);
 pub const CARD_NET: Color32 = Color32::from_rgb(0, 190, 190);
 pub const CARD_RECORD: Color32 = Color32::from_rgb(230, 80, 140);
-pub const CARD_HEIGHT: f32 = 240.0; // every card at least this tall, so cards in a row match (raise if a card grows past it)
+pub const CARD_HEIGHT: f32 = 260.0; // every card at least this tall, so cards in a row match
 
 pub fn apply_theme(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
