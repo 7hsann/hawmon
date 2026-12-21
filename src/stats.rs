@@ -163,6 +163,12 @@ pub fn record_stats_io(
         record_stats_value(stats, "Disk speed|write (B/s)", write);
         record_stats_value(stats, "Disk speed|total (B/s)", read + write);
     }
+    for disk in disks {
+        if let (Some(r), Some(w)) = (disk.read_bps, disk.write_bps) {
+            record_stats_value(stats, &format!("Disk {}|read (B/s)", disk.device), r);
+            record_stats_value(stats, &format!("Disk {}|write (B/s)", disk.device), w);
+        }
+    }
 }
 
 pub fn record_stats_board(stats: &mut Stats, board: &BoardData) {
