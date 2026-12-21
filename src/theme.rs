@@ -6,6 +6,8 @@ pub const CARD: Color32 = Color32::from_rgb(18, 26, 48); // popups, windows
 pub const BORDER: Color32 = Color32::from_rgb(40, 52, 84);
 pub const ACCENT: Color32 = Color32::from_rgb(30, 144, 255); // selection, active widgets
 
+pub const CARD_CPU: Color32 = Color32::from_rgb(30, 144, 255);
+
 pub fn apply_theme(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;
@@ -21,4 +23,16 @@ pub fn apply_theme(ctx: &egui::Context) {
     v.widgets.hovered.rounding = Rounding::same(8.0);
     v.widgets.active.rounding = Rounding::same(8.0);
     ctx.set_visuals(v);
+}
+
+pub fn draw_card(ui: &mut egui::Ui, accent: Color32, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::none()
+        .fill(CARD.lerp_to_gamma(accent, 0.12))
+        .stroke(Stroke::new(1.0_f32, accent))
+        .rounding(12.0)
+        .inner_margin(12.0)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui);
+        });
 }

@@ -4,6 +4,8 @@ use crate::disk::DiskData;
 use crate::gpu::GpuData;
 use crate::ram::RamData;
 use crate::stats::{Stats, read_stats_history};
+use crate::theme;
+
 use eframe::egui;
 use std::collections::VecDeque;
 use sysinfo::System;
@@ -104,6 +106,86 @@ fn draw_graph(
         egui::FontId::proportional(12.0),
         ui.visuals().text_color(),
     );
+}
+
+fn draw_sparkline(
+    ui: &mut egui::Ui,
+    history: Option<&VecDeque<(f32, f32)>>,
+    max: f32,
+    color: egui::Color32,
+    height: f32,
+) {
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let Some(h) = history else { return };
+    let Some(&(now_t, _)) = h.back() else { return };
+    let points: Vec<egui::Pos2> = h
+        .iter()
+        .filter(|(t, _)| now_t - *t <= GRAPH_SECS)
+        .map(|(t, v)| {
+            let x = rect.right() - (now_t - t) / GRAPH_SECS * rect.width();
+            let y = rect.bottom() - (v / max).clamp(0.0, 1.0) * rect.height();
+            egui::pos2(x, y)
+        })
+        .collect();
+    if points.len() < 2 {
+        return;
+    }
+    // soft area under the line: colored on top, clear at the bottom
+    let [r, g, b, _] = color.to_array();
+    let top = egui::Color32::from_rgba_unmultiplied(r, g, b, 90);
+    let mut mesh = egui::Mesh::default();
+    for (i, p) in points.iter().enumerate() {
+        mesh.colored_vertex(*p, top);
+        mesh.colored_vertex(egui::pos2(p.x, rect.bottom()), egui::Color32::TRANSPARENT);
+        if i > 0 {
+            let n = (i * 2) as u32;
+            mesh.add_triangle(n - 2, n - 1, n);
+            mesh.add_triangle(n - 1, n, n + 1);
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+    ui.painter()
+        .add(egui::Shape::line(points, egui::Stroke::new(1.5_f32, color)));
+}
+
+fn draw_card_cpu(ui: &mut egui::Ui, d: &DashboardInput) {
+    theme::draw_card(ui, theme::CARD_CPU, |ui| {
+        ui.colored_label(theme::CARD_CPU, "CPU");
+        ui.horizontal(|ui| {
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new(format!("{:.0}%", d.cpu.usage_total)).size(40.0).strong());
+                ui.label(
+                    d.cpu
+                        .clock_total
+                        .map_or("N/A".into(), |c| format!("{:.1} GHz", c as f32 / 1000.0)),
+                );
+            });
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.label(format!(
+                    "Temp    {}",
+                    d.cpu.temp_total.map_or("N/A".into(), |t| format!("{t:.0} °C"))
+                ));
+                ui.label(format!(
+                    "Power   {}",
+                    d.power_watts.map_or("N/A".into(), |w| format!("{w:.0} W"))
+                ));
+                ui.label(format!(
+                    "Cores   {} / {}",
+                    d.specs.cores.map_or("N/A".into(), |c| c.to_string()),
+                    d.specs.threads
+                ));
+            });
+        });
+        draw_sparkline(
+            ui,
+            read_stats_history(d.stats, "CPU usage (%)"),
+            100.0,
+            theme::CARD_CPU,
+            48.0,
+        );
+    });
 }
 
 fn draw_dashboard_left(ui: &mut egui::Ui, d: &DashboardInput) {
@@ -254,6 +336,8 @@ pub fn draw_dashboard(ui: &mut egui::Ui, d: &DashboardInput) {
             }
         ));
     });
+    ui.add_space(8.0);
+    draw_card_cpu(ui, d);
     ui.add_space(8.0);
     // two columns when the window is wide, one stacked column when it is narrow
     if ui.available_width() >= 640.0 {
