@@ -9,7 +9,7 @@ jobs:
   deb:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Install zig, cargo-zigbuild and cargo-deb
@@ -29,7 +29,7 @@ jobs:
         run: cargo deb --no-build --target x86_64-unknown-linux-gnu
       - name: Show package info
         run: dpkg-deb -I target/x86_64-unknown-linux-gnu/debian/*.deb
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: hawmon-deb
           path: target/x86_64-unknown-linux-gnu/debian/*.deb
