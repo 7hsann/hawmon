@@ -555,6 +555,31 @@ fn draw_card_record(
     });
 }
 
+fn draw_footer(ui: &mut egui::Ui, d: &DashboardInput) {
+    let load = System::load_average();
+    let fans: Vec<String> = d
+        .board
+        .fans
+        .iter()
+        .filter(|(_, rpm)| *rpm > 0.0)
+        .take(3)
+        .map(|(label, rpm)| format!("{label} {rpm:.0} RPM"))
+        .collect();
+    ui.columns(2, |cols| {
+        cols[0].label(egui::RichText::new("Fan speed").weak());
+        cols[0].label(if fans.is_empty() {
+            "N/A".to_string()
+        } else {
+            fans.join("  ·  ")
+        });
+        cols[1].label(egui::RichText::new("Load average").weak());
+        cols[1].label(format!(
+            "{:.2}   {:.2}   {:.2}",
+            load.one, load.five, load.fifteen
+        ));
+    });
+}
+
 // 2h 14m, or 14m 05s while under one hour
 fn fmt_uptime(secs: u64) -> String {
     if secs >= 3600 {
@@ -625,6 +650,8 @@ pub fn draw_dashboard(
         ui.add_space(8.0);
         draw_card_record(ui, d, record, choice);
     }
+    ui.add_space(8.0);
+    draw_footer(ui, d);
 }
 
 
