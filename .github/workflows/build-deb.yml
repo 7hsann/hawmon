@@ -1,0 +1,35 @@
+name: build-deb
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install zig, cargo-zigbuild and cargo-deb
+        run: |
+          python3 -m pip install --break-system-packages ziglang
+          cargo install cargo-zigbuild cargo-deb --locked
+      - name: Build against glibc 2.31
+        run: cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.31
+      - name: Check the glibc version the binary needs
+        run: |
+          bin=target/x86_64-unknown-linux-gnu/release/hawmon
+          need=$(objdump -T "$bin" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "binary needs $need"
+          top=$(printf '%s\nGLIBC_2.31\n' "$need" | sort -V | tail -1)
+          [ "$top" = "GLIBC_2.31" ] || { echo "too new for Mint 20 / Debian 11"; exit 1; }
+      - name: Make the .deb
+        run: cargo deb --no-build --target x86_64-unknown-linux-gnu
+      - name: Show package info
+        run: dpkg-deb -I target/x86_64-unknown-linux-gnu/debian/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hawmon-deb
+          path: target/x86_64-unknown-linux-gnu/debian/*.deb

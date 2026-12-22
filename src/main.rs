@@ -12,6 +12,7 @@ mod power;
 mod ram;
 mod stats;
 mod theme;
+mod tools;
 mod ui;
 
 use dashboard::{DashboardInput, draw_dashboard};

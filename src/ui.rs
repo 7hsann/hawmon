@@ -9,6 +9,7 @@ use crate::network::NetData;
 use crate::overlay::{OVERLAY_UNSUPPORTED, OverlayItem, OverlayStyle};
 use crate::ram::RamData;
 use crate::stats::{Stat, Stats, read_stats_uptime};
+use crate::tools::read_tool_found;
 use eframe::egui;
 use std::collections::HashMap;
 
@@ -536,6 +537,22 @@ pub fn draw_export(
     clicked
 }
 
+// (feature, program it needs, command that installs it)
+const FEATURES: [(&str, &str, &str); 8] = [
+    ("Disk health check", "smartctl", "sudo apt install smartmontools"),
+    ("RAM module details", "dmidecode", "sudo apt install dmidecode"),
+    (
+        "Password prompt (health check, RAM, CPU power)",
+        "pkexec",
+        "sudo apt install pkexec || sudo apt install policykit-1",
+    ),
+    ("GPU and board names", "lspci", "sudo apt install pciutils"),
+    ("Monitor refresh rate (X11)", "xrandr", "sudo apt install x11-xserver-utils"),
+    ("Alert popups", "notify-send", "sudo apt install libnotify-bin"),
+    ("Bluetooth device list", "bluetoothctl", "sudo apt install bluez"),
+    ("In-game overlay", "mangohud", "sudo apt install mangohud"),
+];
+
 pub fn draw_about(ui: &mut egui::Ui) {
     ui.heading("About");
     ui.strong("hawmon");
@@ -543,4 +560,21 @@ pub fn draw_about(ui: &mut egui::Ui) {
     ui.label("Simple hardware monitor with an in-game overlay.");
     ui.hyperlink_to("github.com/7hsann/hawmon", "https://github.com/7hsann/hawmon");
     ui.label("License: see the LICENSE file in the repository.");
+    ui.add_space(16.0);
+    ui.heading("Feature check");
+    ui.label("Each feature needs a program from your system. Missing ones are listed here.");
+    for (feature, program, command) in FEATURES {
+        ui.horizontal(|ui| {
+            if read_tool_found(program) {
+                ui.colored_label(egui::Color32::from_rgb(50, 200, 80), "OK");
+                ui.label(feature);
+            } else {
+                ui.colored_label(egui::Color32::from_rgb(230, 60, 60), "missing");
+                ui.label(format!("{feature} (needs {program})"));
+                if ui.small_button("Copy install command").clicked() {
+                    ui.ctx().copy_text(command.to_string());
+                }
+            }
+        });
+    }
 }
