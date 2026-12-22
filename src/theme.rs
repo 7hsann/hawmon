@@ -12,6 +12,9 @@ pub const CARD_DISK: Color32 = Color32::from_rgb(240, 150, 30);
 pub const CARD_TEMP: Color32 = Color32::from_rgb(230, 60, 60);
 pub const CARD_NET: Color32 = Color32::from_rgb(0, 190, 190);
 pub const CARD_RECORD: Color32 = Color32::from_rgb(230, 80, 140);
+pub const CARD_FAN: Color32 = Color32::from_rgb(170, 210, 80);
+pub const CARD_LOAD: Color32 = Color32::from_rgb(240, 200, 60);
+
 pub fn apply_theme(ctx: &egui::Context) {
     let mut v = egui::Visuals::dark();
     v.panel_fill = PANEL;

@@ -10,6 +10,7 @@ eframe = "0.29"
 sysinfo = "0.32"
 serde_json = "1"
 chrono = "0.4"
+ctrlc = { version = "3.5.4", features = ["termination"] }
 
 [package.metadata.deb]
 maintainer = "yourgithubusername <yourgithubusername@users.noreply.github.com>"
@@ -24,4 +25,6 @@ assets = [
     ["target/release/hawmon", "usr/bin/", "755"],
     ["debian/hawmon.desktop", "usr/share/applications/", "644"],
     ["README.md", "usr/share/doc/hawmon/README.md", "644"],
+    ["assets/hawmon.svg", "usr/share/icons/hicolor/scalable/apps/hawmon.svg", "644"],
+    ["assets/hawmon-256.png", "usr/share/icons/hicolor/256x256/apps/hawmon.png", "644"],
 ]

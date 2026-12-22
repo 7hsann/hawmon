@@ -339,10 +339,19 @@ pub fn resolve_board_role(
         })
 }
 
-// board temperature shown on Home: the sensor labelled CPUTIN
-pub fn read_board_temp_sensor(board: &BoardData) -> Option<&BoardSensor> {
+// board temperature shown on Home: the sensor ticked in Details (role vrm_temp), else the one labelled CPUTIN
+pub fn read_board_temp_sensor<'a>(
+    board: &'a BoardData,
+    roles: &HashMap<String, String>,
+) -> Option<&'a BoardSensor> {
     board
         .temps
         .iter()
-        .find(|s| s.label.to_lowercase().contains("cputin"))
+        .find(|s| roles.get(&s.key).map(String::as_str) == Some("vrm_temp"))
+        .or_else(|| {
+            board
+                .temps
+                .iter()
+                .find(|s| s.label.to_lowercase().contains("cputin"))
+        })
 }

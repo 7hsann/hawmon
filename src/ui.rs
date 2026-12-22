@@ -1,6 +1,6 @@
 use crate::alerts::{AlertRule, write_alert_notify};
 use crate::battery::BatteryData;
-use crate::board::{BoardData, BoardSensor, resolve_board_role};
+use crate::board::{read_board_temp_sensor, resolve_board_role, BoardData, BoardSensor};
 use crate::cpu::{CpuData, CpuSpecs};
 use crate::disk::DiskData;
 use crate::export::{ExportChoice, is_export_selected};
@@ -118,6 +118,7 @@ fn draw_board_sensors(
     decimals: usize,
     role: &str,
     role_name: &str,
+    selected: Option<String>,
     roles: &mut HashMap<String, String>,
 ) -> bool {
     let mut changed = false;
@@ -127,7 +128,10 @@ fn draw_board_sensors(
         }
         for s in sensors {
             ui.horizontal(|ui| {
-                let mut is_role = roles.get(&s.key).map(String::as_str) == Some(role);
+                let mut is_role = match &selected {
+                    Some(key) => *key == s.key,
+                    None => roles.get(&s.key).map(String::as_str) == Some(role),
+                };
                 ui.label(format!("{}: {:.*} {unit}", s.label, decimals, s.value));
                 if ui
                     .checkbox(&mut is_role, format!("use as {role_name}"))
@@ -157,9 +161,10 @@ pub fn draw_board(
         board.vendor, board.name, board.version
     ));
     ui.label(format!("BIOS: {}", board.bios));
+    let selected = read_board_temp_sensor(board, roles).map(|s| s.key.clone());
     ui.label(format!(
-        "VRM temp: {}   Vcore: {}",
-        fmt_temp(resolve_board_role(board, roles, "vrm_temp")),
+        "Board temp: {}   Vcore: {}",
+        fmt_temp(read_board_temp_sensor(board, roles).map(|s| s.value)),
         resolve_board_role(board, roles, "vcore").map_or("N/A".into(), |v| format!("{v:.2} V"))
     ));
     let mut changed = draw_board_sensors(
@@ -169,10 +174,13 @@ pub fn draw_board(
         "°C",
         0,
         "vrm_temp",
-        "VRM temp",
+        "board temp (Home card)",
+        selected,
         roles,
     );
-    changed |= draw_board_sensors(ui, "Volts", &board.volts, "V", 2, "vcore", "Vcore", roles);
+    changed |= draw_board_sensors(
+        ui, "Volts", &board.volts, "V", 2, "vcore", "Vcore", None, roles,
+    );
     let fans: Vec<String> = board
         .fans
         .iter()
@@ -526,4 +534,13 @@ pub fn draw_export(
         ui.label(status);
     }
     clicked
+}
+
+pub fn draw_about(ui: &mut egui::Ui) {
+    ui.heading("About");
+    ui.strong("hawmon");
+    ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+    ui.label("Simple hardware monitor with an in-game overlay.");
+    ui.hyperlink_to("github.com/7hsann/hawmon", "https://github.com/7hsann/hawmon");
+    ui.label("License: see the LICENSE file in the repository.");
 }

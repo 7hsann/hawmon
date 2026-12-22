@@ -23,6 +23,7 @@ pub struct DashboardInput<'a> {
     pub disk_selected: &'a std::cell::Cell<usize>,
     pub stats: &'a Stats,
     pub board: &'a BoardData,
+    pub board_roles: &'a std::collections::HashMap<String, String>,
     pub os: &'a str,
 }
 
@@ -90,6 +91,7 @@ enum Big {
     Battery(Option<f32>),     // usage 0..100 as a battery
     Text(String),             // plain big text (speeds)
     Speedometer(Option<f32>), // temperature 0..100 °C
+    Rpm(Option<f32>, f32), // fan speed and the end of the scale
 }
 
 // items of the small row at the bottom of a card
@@ -153,7 +155,14 @@ fn draw_battery(ui: &mut egui::Ui, value: Option<f32>, color: egui::Color32) {
 }
 
 // arc open at the bottom (240 degrees), needle, value in the middle
-fn draw_speedometer(ui: &mut egui::Ui, value: Option<f32>, color: egui::Color32, size: f32) {
+fn draw_speedometer(
+    ui: &mut egui::Ui,
+    value: Option<f32>,
+    max: f32,
+    unit: &str,
+    color: egui::Color32,
+    size: f32,
+) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size * 0.8), egui::Sense::hover());
     let center = egui::pos2(rect.center().x, rect.top() + size * 0.5);
     let radius = size * 0.5 - 6.0;
@@ -171,7 +180,7 @@ fn draw_speedometer(ui: &mut egui::Ui, value: Option<f32>, color: egui::Color32,
     let painter = ui.painter();
     painter.add(egui::Shape::line(arc(1.0), egui::Stroke::new(6.0_f32, theme::BORDER)));
     if let Some(v) = value {
-        let fraction = (v / 100.0).clamp(0.0, 1.0);
+        let fraction = (v / max).clamp(0.0, 1.0);
         if fraction > 0.0 {
             painter.add(egui::Shape::line(arc(fraction), egui::Stroke::new(6.0_f32, color)));
         }
@@ -184,7 +193,7 @@ fn draw_speedometer(ui: &mut egui::Ui, value: Option<f32>, color: egui::Color32,
     painter.text(
         center + egui::vec2(0.0, radius * 0.55),
         egui::Align2::CENTER_CENTER,
-        value.map_or("N/A".to_string(), |v| format!("{v:.0}°C")),
+        value.map_or("N/A".to_string(), |v| format!("{v:.0}{unit}")),
         egui::FontId::proportional(14.0),
         egui::Color32::WHITE,
     );
@@ -210,7 +219,11 @@ fn draw_card_body(
             Big::Text(t) => {
                 cols[0].label(egui::RichText::new(t).size(28.0).strong());
             }
-            Big::Speedometer(v) => draw_speedometer(&mut cols[0], v, color, 90.0),
+            Big::Speedometer(v) => draw_speedometer(&mut cols[0], v, 100.0, "°C", color, 90.0),
+            Big::Rpm(v, max) => {
+                draw_speedometer(&mut cols[0], v, max, "", color, 90.0);
+                cols[0].label(egui::RichText::new("RPM").small().weak());
+            }
         }
         for line in details {
             cols[1].label(line.as_str());
@@ -234,7 +247,7 @@ fn draw_card_body(
                     draw_sparkline(col, m.history, m.max, color.gamma_multiply(0.7), 28.0);
                 }
                 Small::Speedometer { label, value } => {
-                    draw_speedometer(col, *value, color, 84.0);
+                    draw_speedometer(col, *value, 100.0, "°C", color, 84.0);
                     col.label(egui::RichText::new(*label).small().weak());
                 }
             }
@@ -262,8 +275,9 @@ fn draw_card_cpu(ui: &mut egui::Ui, d: &DashboardInput) {
     if let Some(m) = d.specs.max_mhz {
         details.push(format!("Max {m} MHz"));
     }
-    if !d.specs.cache.is_empty() {
-        details.push(format!("Cache {}", d.specs.cache));
+    // only the biggest cache (last entry)
+    if let Some(biggest) = d.specs.cache.rsplit(", ").next().filter(|c| !c.is_empty()) {
+        details.push(format!("Cache {biggest}"));
     }
     theme::draw_card(ui, theme::CARD_CPU, "CPU", |ui| {
         draw_card_body(
@@ -455,7 +469,7 @@ fn draw_card_disk(ui: &mut egui::Ui, d: &DashboardInput) {
 }
 
 fn draw_card_motherboard(ui: &mut egui::Ui, d: &DashboardInput) {
-    let sensor = read_board_temp_sensor(d.board);
+    let sensor = read_board_temp_sensor(d.board, d.board_roles);
     let history = sensor
         .and_then(|s| read_stats_history(d.stats, &format!("Board temps|{} (°C)", s.label)));
     let details = vec![
@@ -555,28 +569,60 @@ fn draw_card_record(
     });
 }
 
-fn draw_footer(ui: &mut egui::Ui, d: &DashboardInput) {
-    let load = System::load_average();
-    let fans: Vec<String> = d
+fn draw_card_fan(ui: &mut egui::Ui, d: &DashboardInput) {
+    let running: Vec<(&str, f32)> = d
         .board
         .fans
         .iter()
         .filter(|(_, rpm)| *rpm > 0.0)
-        .take(3)
-        .map(|(label, rpm)| format!("{label} {rpm:.0} RPM"))
+        .map(|(label, rpm)| (label.as_str(), *rpm))
         .collect();
-    ui.columns(2, |cols| {
-        cols[0].label(egui::RichText::new("Fan speed").weak());
-        cols[0].label(if fans.is_empty() {
-            "N/A".to_string()
-        } else {
-            fans.join("  ·  ")
-        });
-        cols[1].label(egui::RichText::new("Load average").weak());
-        cols[1].label(format!(
-            "{:.2}   {:.2}   {:.2}",
-            load.one, load.five, load.fifteen
-        ));
+    let main = running.iter().copied().max_by(|a, b| a.1.total_cmp(&b.1));
+    theme::draw_card(ui, theme::CARD_FAN, "Fan", |ui| {
+        let Some((label, rpm)) = main else {
+            ui.label("No fan detected");
+            return;
+        };
+        let history = read_stats_history(d.stats, &format!("Board fans|{label} (RPM)"));
+        let details: Vec<String> = running
+            .iter()
+            .filter(|(l, _)| *l != label)
+            .take(3)
+            .map(|(l, r)| format!("{l} {r:.0} RPM"))
+            .collect();
+        draw_card_body(
+            ui,
+            theme::CARD_FAN,
+            label,
+            Big::Rpm(Some(rpm), read_history_max(history, 2000.0)),
+            &details,
+            None,
+            0.0,
+            &[],
+        );
+    });
+}
+
+fn draw_card_load(ui: &mut egui::Ui, d: &DashboardInput) {
+    let load = System::load_average();
+    let threads = d.specs.threads.max(1) as f32;
+    let history = read_stats_history(d.stats, "CPU load average (1 min)");
+    let details = vec![
+        format!("1 min   {:.2}", load.one),
+        format!("5 min   {:.2}", load.five),
+        format!("15 min  {:.2}", load.fifteen),
+    ];
+    theme::draw_card(ui, theme::CARD_LOAD, "Load average", |ui| {
+        draw_card_body(
+            ui,
+            theme::CARD_LOAD,
+            &format!("{threads:.0} threads"),
+            Big::Battery(Some((load.one as f32 / threads * 100.0).min(100.0))),
+            &details,
+            history,
+            read_history_max(history, 1.0),
+            &[],
+        );
     });
 }
 
@@ -651,7 +697,16 @@ pub fn draw_dashboard(
         draw_card_record(ui, d, record, choice);
     }
     ui.add_space(8.0);
-    draw_footer(ui, d);
+    if ui.available_width() >= 640.0 {
+        ui.columns(2, |cols| {
+            draw_card_fan(&mut cols[0], d);
+            draw_card_load(&mut cols[1], d);
+        });
+    } else {
+        draw_card_fan(ui, d);
+        ui.add_space(8.0);
+        draw_card_load(ui, d);
+    }
 }
 
 

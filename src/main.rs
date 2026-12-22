@@ -22,16 +22,24 @@ use std::time::{Duration, Instant};
 use sysinfo::System;
 use ui::{
     draw_alerts, draw_battery, draw_board, draw_cpu, draw_cpu_power, draw_disk, draw_export,
-    draw_gpu, draw_net, draw_overlay, draw_ram, draw_stats,
+    draw_gpu, draw_net, draw_overlay, draw_ram, draw_stats, draw_about,
 };
 
 #[derive(PartialEq, Clone, Copy)]
 enum Tab {
     Dashboard,
-    Details,
+    Cpu,
+    Gpu,
+    Memory,
+    Disk,
+    Network,
+    Battery,
+    Board,
+    Stats,
     Overlay,
     Alerts,
     Export,
+    About,
 }
 
 enum SlowData {
@@ -267,6 +275,11 @@ impl eframe::App for HawmonApp {
             self.net_prev = net_now;
             self.battery = battery::read_battery_data();
             stats::record_stats_cpu(&mut self.stats, &self.cpu);
+            stats::record_stats_value(
+                &mut self.stats,
+                "CPU load average (1 min)",
+                sysinfo::System::load_average().one as f32,
+            );
             stats::record_stats_ram(&mut self.stats, &self.ram);
             stats::record_stats_disk(&mut self.stats, &self.disk);
             stats::record_stats_io(&mut self.stats, &self.net, &self.disk);
@@ -287,12 +300,21 @@ impl eframe::App for HawmonApp {
                 ui.heading("Hawmon");
                 ui.label("Hardware Monitor");
                 ui.add_space(16.0);
+                egui::ScrollArea::vertical().show(ui, |ui| {
                 for (tab, label) in [
                     (Tab::Dashboard, "Home"),
-                    (Tab::Details, "Details"),
+                    (Tab::Cpu, "CPU"),
+                    (Tab::Gpu, "GPU"),
+                    (Tab::Memory, "Memory"),
+                    (Tab::Disk, "Disk"),
+                    (Tab::Network, "Network"),
+                    (Tab::Battery, "Battery"),
+                    (Tab::Board, "Board"),
+                    (Tab::Stats, "Stats"),
                     (Tab::Overlay, "Overlay"),
                     (Tab::Alerts, "Alerts"),
                     (Tab::Export, "Export"),
+                    (Tab::About, "About"),
                 ] {
                     let active = self.tab == tab;
                     let text = if active {
@@ -304,20 +326,26 @@ impl eframe::App for HawmonApp {
                         [ui.available_width(), 34.0],
                         egui::Button::new(text).frame(false),
                     );
-                    if active {
+                    if active || response.hovered() {
                         let y = response.rect.bottom() - 1.0;
+                        let stroke = if active {
+                            egui::Stroke::new(2.0_f32, theme::ACCENT)
+                        } else {
+                            egui::Stroke::new(1.0_f32, theme::BORDER)
+                        };
                         ui.painter().line_segment(
                             [
                                 egui::pos2(response.rect.left() + 8.0, y),
                                 egui::pos2(response.rect.right() - 8.0, y),
                             ],
-                            egui::Stroke::new(2.0_f32, theme::ACCENT),
+                            stroke,
                         );
                     }
                     if response.clicked() {
                         self.tab = tab;
                     }
                 }
+                });
             });
         if !self.alert_msgs.is_empty() {
             egui::TopBottomPanel::top("alert_banner").show(ctx, |ui| {
@@ -341,6 +369,7 @@ impl eframe::App for HawmonApp {
                             disk_selected: &self.disk_selected,
                             stats: &self.stats,
                             board: &self.board,
+                            board_roles: &self.board_roles,
                             os: &self.os,
                         },
                         &mut self.record,
@@ -350,7 +379,7 @@ impl eframe::App for HawmonApp {
                         self.tab = Tab::Export;
                     }
                 }
-                Tab::Details => {
+                Tab::Cpu => {
                     draw_cpu(ui, &self.cpu, &self.cpu_specs);
                     if draw_cpu_power(
                         ui,
@@ -361,9 +390,11 @@ impl eframe::App for HawmonApp {
                         let use_pkexec = !power::read_power_readable();
                         self.start_power(use_pkexec);
                     }
-                    ui.add_space(16.0);
+                }
+                Tab::Gpu => {
                     draw_gpu(ui, &self.gpu);
-                    ui.add_space(16.0);
+                }
+                Tab::Memory => {
                     if draw_ram(ui, &self.ram, &self.ram_modules)
                         && self.ram_modules != "Reading..."
                     {
@@ -374,7 +405,8 @@ impl eframe::App for HawmonApp {
                             let _ = tx.send(("ram".to_string(), result));
                         });
                     }
-                    ui.add_space(16.0);
+                }
+                Tab::Disk => {
                     if let Some(dev) = draw_disk(ui, &self.disk, &self.disk_health) {
                         if self.disk_health.get(&dev).map(String::as_str) != Some("Checking...") {
                             self.disk_health.insert(dev.clone(), "Checking...".into());
@@ -385,19 +417,25 @@ impl eframe::App for HawmonApp {
                             });
                         }
                     }
-                    ui.add_space(16.0);
+                }
+                Tab::Network => {
                     draw_net(ui, &self.net);
-                    ui.add_space(16.0);
+                }
+                Tab::Battery => {
                     draw_battery(ui, &self.battery);
-                    ui.add_space(16.0);
+                }
+                Tab::Board => {
                     if draw_board(ui, &self.board, &mut self.board_roles) {
                         let _ = board::write_board_roles(&self.board_roles);
                     }
-                    ui.add_space(16.0);
+                }
+                Tab::Stats => {
                     if draw_stats(ui, &self.stats) {
                         stats::reset_stats(&mut self.stats);
                     }
-                    ui.add_space(16.0);
+                }
+                Tab::About => {
+                    draw_about(ui);
                 }
                 Tab::Overlay => {
                     ui.label(if self.mangohud_installed {
@@ -453,10 +491,20 @@ fn main() -> eframe::Result<()> {
     unsafe {
         std::env::set_var("DISABLE_MANGOHUD", "1");
     }
+    // Ctrl+C, kill and terminal close skip on_exit, so clean the overlay here too
+    let _ = ctrlc::set_handler(|| {
+        let _ = overlay::write_overlay_off();
+        std::process::exit(0);
+    });
     eframe::run_native(
         "hawmon",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_app_id("hawmon")
+                .with_icon(
+                    eframe::icon_data::from_png_bytes(&include_bytes!("../assets/hawmon-256.png")[..])
+                        .expect("bundled icon is a valid PNG"),
+                )
                 .with_inner_size([900.0, 700.0])
                 .with_min_inner_size([420.0, 360.0]),
             ..Default::default()
