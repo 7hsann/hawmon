@@ -1,6 +1,6 @@
 [package]
 name = "hawmon"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "MIT"
 description = "Simple hardware monitor for Linux with an in-game overlay (MangoHud)"
@@ -13,12 +13,12 @@ chrono = "0.4"
 ctrlc = { version = "3.5.4", features = ["termination"] }
 
 [package.metadata.deb]
-maintainer = "yourgithubusername <yourgithubusername@users.noreply.github.com>"
-copyright = "2026, yourgithubusername"
+maintainer = "7hsann <7hsann@users.noreply.github.com>"
+copyright = "2026, 7hsann"
 license-file = ["LICENSE", "0"]
 section = "utils"
 priority = "optional"
-depends = "$auto, pciutils, smartmontools, dmidecode, x11-xserver-utils, pkexec | policykit-1, libgl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, libwayland-client0"
+depends = "libc6 (>= 2.31), pciutils, smartmontools, dmidecode, x11-xserver-utils, pkexec | policykit-1, libgl1, libx11-6, libxcursor1, libxi6, libxrandr2, libxkbcommon-x11-0, libwayland-client0"
 recommends = "mangohud, i2c-tools, libnotify-bin, bluez"
 maintainer-scripts = "debian/"
 assets = [

@@ -16,13 +16,16 @@ Its main feature is an in-game overlay: you tick the values you want to see (FPS
 - Min / max / average for every sensor
 - Alerts: red banner and desktop notification when a value stays over its limit
 - CSV export of the last minutes of any sensors
+- Record button on the dashboard: record up to 2 hours, then export
+- Fan and load average cards on the dashboard
+- Feature check (About tab): shows missing programs and copies the install command
 - Overlay: choose items, layout (column or row), text size and background opacity
 
 Some readings need a password (CPU package power, RAM modules, disk SMART health). Hawmon asks through the system password window, only when you click the button. A sensor your hardware does not provide shows "N/A".
 
 ## Overlay notes
 
-- Hawmon must be open while you play. The overlay switches off when hawmon closes.
+- While the overlay is on, hawmon writes `~/.config/MangoHud/MangoHud.conf`. Your own config is saved as `MangoHud.conf.bak` and put back when the overlay is off or hawmon closes.
 - MangoHud reads its settings when a game starts, so restart the game after a change.
 - Automatic overlay covers games started by Steam (Vulkan and Proton). For other games use `mangohud ./game`, or the Steam launch option `mangohud %command%`.
 - The row layout needs a wide game window.
@@ -33,10 +36,10 @@ Early version. Developed and tested on Linux Mint 22.3 (X11) with an AMD GPU. NV
 
 ## Requirements
 
-- Linux with a desktop session
+- 64-bit (amd64) Linux with a desktop session, glibc 2.31 or newer (Mint 20, Debian 11 or newer)
 - `mangohud` (for the overlay)
 - `pciutils`, `smartmontools`, `dmidecode`, `x11-xserver-utils`
-- Optional: `i2c-tools` (RAM timings), `libnotify-bin` (alert notifications)
+- Optional: `i2c-tools` (RAM timings), `libnotify-bin` (alert notifications), `bluez` (Bluetooth list)
 
 ## Build from source
 
